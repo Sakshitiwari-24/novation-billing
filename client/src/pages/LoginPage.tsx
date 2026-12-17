@@ -33,9 +33,11 @@ export function LoginPage() {
 
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [resetPhone, setResetPhone] = useState("");
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [resetMsg, setResetMsg] = useState("");
+  const [resetError, setResetError] = useState("");
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,28 +69,37 @@ export function LoginPage() {
 
   const handleGenerateReset = async () => {
     setResetMsg("");
+    setResetError("");
     try {
       const res = await api<{ message: string; resetToken?: string }>("/auth/forgot-password", {
         method: "POST",
-        body: JSON.stringify({ email: resetEmail }),
+        body: JSON.stringify({ email: resetEmail, phone: resetPhone }),
       });
       setResetMsg(res.message);
       if (res.resetToken) setResetToken(res.resetToken);
     } catch (err: any) {
-      setResetMsg(err.message);
+      setResetError(err.message || "Verification failed");
     }
   };
 
   const handleCompleteReset = async () => {
+    setResetError("");
+    setResetMsg("");
     try {
       const res = await api<{ message: string }>("/auth/reset-password", {
         method: "POST",
         body: JSON.stringify({ token: resetToken, newPassword }),
       });
       setResetMsg(res.message);
-      setTimeout(() => setForgotOpen(false), 1200);
+      setTimeout(() => {
+        setForgotOpen(false);
+        setResetToken("");
+        setNewPassword("");
+        setResetPhone("");
+        setResetMsg("");
+      }, 1200);
     } catch (err: any) {
-      setResetMsg(err.message);
+      setResetError(err.message || "Failed to reset password");
     }
   };
 
@@ -327,29 +338,40 @@ export function LoginPage() {
       <Dialog open={forgotOpen} onClose={() => setForgotOpen(false)} title="Reset Password">
         <div className="space-y-3">
           <p className="text-xs text-slate-600">
-            Enter your account email to generate a reset token, then set a new password.
+            Verify your account email and registered business phone number to reset your password.
           </p>
+          <Input
+            type="email"
+            placeholder="Registered Email Address *"
+            value={resetEmail}
+            onChange={(e) => setResetEmail(e.target.value)}
+          />
           <div className="flex gap-2">
             <Input
-              placeholder="Email address"
-              value={resetEmail}
-              onChange={(e) => setResetEmail(e.target.value)}
+              placeholder="Registered Business Phone *"
+              value={resetPhone}
+              onChange={(e) => setResetPhone(e.target.value)}
             />
             <Button type="button" onClick={handleGenerateReset}>
-              Get Token
+              Verify
             </Button>
           </div>
-          {resetMsg && <p className="text-xs font-medium text-indigo-700">{resetMsg}</p>}
+          {resetError && (
+            <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {resetError}
+            </p>
+          )}
+          {resetMsg && (
+            <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+              {resetMsg}
+            </p>
+          )}
           {resetToken && (
             <div className="space-y-2 border-t border-slate-200 pt-3">
-              <Input
-                placeholder="Reset Token"
-                value={resetToken}
-                onChange={(e) => setResetToken(e.target.value)}
-              />
+              <label className="block text-xs font-medium text-slate-600">New Password *</label>
               <Input
                 type="password"
-                placeholder="New Password (min 6 chars)"
+                placeholder="Min 8 chars, A-Z, a-z, 0-9/symbol"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
               />

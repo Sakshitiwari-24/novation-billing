@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Plus, Search, SlidersHorizontal, Barcode, Edit2, AlertTriangle, ImagePlus, Trash2 } from "lucide-react";
+import { Plus, Search, SlidersHorizontal, Barcode, Edit2, AlertTriangle, ImagePlus, Trash2, Upload, Download } from "lucide-react";
+import * as XLSX from "xlsx";
 import { api } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { compressImageFile } from "@/lib/imageUpload";
+import { exportToExcel } from "@/lib/export";
 import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
 import { BarcodePrintModal } from "@/components/print/BarcodePrintModal";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -55,6 +57,88 @@ export function InventoryPage() {
   });
 
   const [barcodeItem, setBarcodeItem] = useState<any | null>(null);
+  const [importing, setImporting] = useState(false);
+
+  const handleExportInventory = () => {
+    const rows = items.map((it) => ({
+      Name: it.name,
+      Barcode: it.barcode || "",
+      Category: it.category?.name || "",
+      Brand: it.brand?.name || "",
+      "HSN Code": it.hsnCode || "",
+      Unit: it.baseUnit || "pcs",
+      "GST %": it.gstRate ?? 18,
+      "Purchase Price": it.purchasePrice ?? 0,
+      "Selling Price": it.sellingPrice ?? 0,
+      "Wholesale Price": it.wholesalePrice ?? 0,
+      MRP: it.mrp ?? 0,
+      "Min Stock": it.minStock ?? 0,
+      "Current Stock": it.currentStock ?? 0,
+      "Rack Location": it.rackLocation || "",
+    }));
+    exportToExcel(rows, `Inventory_Items_${new Date().toISOString().slice(0, 10)}`, "Inventory");
+  };
+
+  const handleImportInventory = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setImporting(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
+      const mapped = rawRows
+        .map((r) => {
+          const get = (...keys: string[]) => {
+            for (const k of keys) {
+              const found = Object.keys(r).find(
+                (rk) => rk.trim().toLowerCase() === k.toLowerCase()
+              );
+              if (found && r[found] !== undefined && r[found] !== null && String(r[found]).trim() !== "") {
+                return r[found];
+              }
+            }
+            return undefined;
+          };
+          const name = String(get("Name", "Product Name", "Item Name", "Item") || "").trim();
+          if (!name) return null;
+          return {
+            name,
+            barcode: String(get("Barcode", "Barcode No", "Barcode No.") || "").trim() || null,
+            categoryName: String(get("Category", "Category Name") || "").trim(),
+            brandName: String(get("Brand", "Brand Name") || "").trim(),
+            hsnCode: String(get("HSN Code", "HSN", "HSN/SAC") || "").trim(),
+            baseUnit: String(get("Unit", "Base Unit", "UOM") || "pcs").trim(),
+            gstRate: Math.min(28, Math.max(0, Number(get("GST %", "GST", "Tax %", "gstRate") ?? 18) || 0)),
+            purchasePrice: Math.max(0, Number(get("Purchase Price", "Purchase Rate", "Cost") ?? 0) || 0),
+            sellingPrice: Math.max(0, Number(get("Selling Price", "Sale Price", "Rate", "Price") ?? 0) || 0),
+            wholesalePrice: Math.max(0, Number(get("Wholesale Price", "Wholesale") ?? 0) || 0),
+            mrp: Math.max(0, Number(get("MRP") ?? 0) || 0),
+            minStock: Math.max(0, Number(get("Min Stock", "Min Level") ?? 5) || 0),
+            currentStock: Math.max(0, Number(get("Current Stock", "Stock", "Opening Stock", "Qty") ?? 0) || 0),
+            rackLocation: String(get("Rack Location", "Rack", "Location") || "").trim(),
+          };
+        })
+        .filter(Boolean);
+
+      if (mapped.length === 0) {
+        alert("No valid items found in the uploaded file. Ensure a 'Name' column is present.");
+        return;
+      }
+      const res = await api<{ importedCount: number }>("/inventory/items/import", {
+        method: "POST",
+        body: JSON.stringify({ items: mapped }),
+      });
+      await load();
+      alert(`Successfully imported ${res.importedCount} inventory item(s).`);
+    } catch (err: any) {
+      alert(err?.message || "Failed to import inventory items.");
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const load = async () => {
     const [catRes, brRes] = await Promise.all([
@@ -357,6 +441,20 @@ export function InventoryPage() {
               />
             </div>
           )}
+          <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs">
+            <Upload className="h-3.5 w-3.5 text-indigo-600" />
+            {importing ? "Importing..." : "Import"}
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              disabled={importing}
+              onChange={handleImportInventory}
+            />
+          </label>
+          <Button type="button" variant="outline" onClick={handleExportInventory}>
+            <Download className="h-3.5 w-3.5 text-emerald-600" /> Export
+          </Button>
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4" /> Add Item
           </Button>

@@ -315,16 +315,37 @@ router.post(
 );
 
 router.post("/forgot-password", async (req, res) => {
-  const { email } = req.body as { email?: string };
+  const { email, phone } = req.body as { email?: string; phone?: string };
   if (!email) {
     res.status(400).json({ error: "Email is required" });
     return;
   }
-  const user = await prisma.user.findUnique({ where: { email } });
+  const user = await prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+  const isProd = process.env.NODE_ENV === "production";
   if (!user) {
+    if (isProd && phone) {
+      res.status(400).json({ error: "No account found matching that email and business phone." });
+      return;
+    }
     res.json({ message: "If the email exists, a reset token has been generated." });
     return;
   }
+
+  let phoneVerified = false;
+  if (phone && phone.trim()) {
+    const shop = await prisma.shopProfile.findUnique({ where: { id: user.organizationId } });
+    const inputDigits = phone.replace(/\D/g, "").slice(-10);
+    const shopDigits = (shop?.phone || "").replace(/\D/g, "").slice(-10);
+    if (!inputDigits || !shopDigits || inputDigits !== shopDigits) {
+      res.status(400).json({ error: "Email and registered business phone number do not match." });
+      return;
+    }
+    phoneVerified = true;
+  } else if (isProd) {
+    res.status(400).json({ error: "Registered business phone number is required to verify your identity." });
+    return;
+  }
+
   const resetToken = crypto.randomBytes(24).toString("hex");
   const resetTokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
   const resetTokenExp = new Date(Date.now() + 30 * 60 * 1000);
@@ -333,10 +354,11 @@ router.post("/forgot-password", async (req, res) => {
     data: { resetToken: resetTokenHash, resetTokenExp },
   });
 
-  const isProd = process.env.NODE_ENV === "production";
   res.json({
-    message: "If the email exists, password reset instructions have been issued (valid for 30 minutes).",
-    ...(isProd ? {} : { resetToken }),
+    message: phoneVerified
+      ? "Identity verified! Enter your new password below."
+      : "If the email exists, password reset instructions have been issued (valid for 30 minutes).",
+    ...(phoneVerified || !isProd ? { resetToken } : {}),
   });
 });
 

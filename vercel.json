@@ -1,13 +1,8 @@
 {
   "version": 2,
   "installCommand": "npm install --prefix client && npm install --prefix server",
-  "buildCommand": "npm --prefix server run prisma:generate && npm --prefix client run build",
+  "buildCommand": "node -e \"const fs=require('fs');const p='server/prisma/schema.prisma';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('provider = \\\"sqlite\\\"','provider = \\\"postgresql\\\"'));\" && npm --prefix server run prisma:generate && npm --prefix client run build",
   "outputDirectory": "client/dist",
-  "functions": {
-    "api/index.ts": {
-      "includeFiles": "server/prisma/dev.db"
-    }
-  },
   "rewrites": [
     {
       "source": "/api/(.*)",
