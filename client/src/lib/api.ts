@@ -2,18 +2,40 @@ const API_BASE = "/api";
 
 const getCache = new Map<string, { data: unknown; ts: number }>();
 const inflightGets = new Map<string, Promise<unknown>>();
-const CACHE_TTL_MS = 30_000;
+const CACHE_TTL_MS = 120_000;
+const STORAGE_CACHE_PREFIX = "nb_api_cache:";
 
 export function readApiCache<T = any>(path: string): T | null {
   const entry = getCache.get(path);
-  if (!entry) return null;
-  if (Date.now() - entry.ts > CACHE_TTL_MS) return null;
-  return entry.data as T;
+  if (entry && Date.now() - entry.ts <= CACHE_TTL_MS) {
+    return entry.data as T;
+  }
+  try {
+    const raw = localStorage.getItem(`${STORAGE_CACHE_PREFIX}${path}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { data: T; ts: number };
+      if (Date.now() - parsed.ts <= CACHE_TTL_MS) {
+        getCache.set(path, parsed);
+        return parsed.data;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
 }
 
 export function clearApiCache(prefix?: string) {
   if (!prefix) {
     getCache.clear();
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k?.startsWith(STORAGE_CACHE_PREFIX)) localStorage.removeItem(k);
+      }
+    } catch {
+      // ignore
+    }
     return;
   }
   for (const key of getCache.keys()) {
@@ -114,7 +136,16 @@ export async function api<T = any>(
 
   const p = executeFetch<T>(path, options)
     .then((data) => {
-      getCache.set(path, { data, ts: Date.now() });
+      const record = { data, ts: Date.now() };
+      getCache.set(path, record);
+      try {
+        const serialized = JSON.stringify(record);
+        if (serialized.length < 250_000) {
+          localStorage.setItem(`${STORAGE_CACHE_PREFIX}${path}`, serialized);
+        }
+      } catch {
+        // ignore quota exceeded
+      }
       return data;
     })
     .finally(() => {
