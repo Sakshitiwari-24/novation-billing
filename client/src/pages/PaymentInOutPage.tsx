@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { Plus, Printer, Search, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
@@ -16,6 +17,8 @@ interface UnpaidBill {
 export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
   const isPaymentIn = modeType === "IN";
   const partyType = isPaymentIn ? "CUSTOMER" : "VENDOR";
+  const location = useLocation();
+  const prefillInvoice = (location.state as any)?.prefillInvoice;
 
   const [payments, setPayments] = useState<any[]>([]);
   const [parties, setParties] = useState<any[]>([]);
@@ -60,6 +63,14 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
   }, [modeType, modeFilter]);
 
   useEffect(() => {
+    if (isPaymentIn && prefillInvoice) {
+      setDrawerOpen(true);
+      setSelectedPartyId(prefillInvoice.customerId || "");
+      setNotes(`Payment against ${prefillInvoice.invoiceNumber}`);
+    }
+  }, [isPaymentIn, prefillInvoice?.id]);
+
+  useEffect(() => {
     if (!selectedPartyId) {
       setUnpaidBills([]);
       setBillPayMap({});
@@ -69,7 +80,22 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
       `/accounts/unpaid-bills?partyType=${partyType}&partyId=${selectedPartyId}`
     ).then((res) => {
       setUnpaidBills(res.bills);
-      setBillPayMap({});
+      if (isPaymentIn && prefillInvoice && prefillInvoice.customerId === selectedPartyId) {
+        const matched = res.bills.find((b) => b.id === prefillInvoice.id);
+        if (matched) {
+          setBillPayMap({ [matched.id]: matched.balanceAmount });
+          setOnAccountAmount("");
+        } else {
+          setBillPayMap({});
+          const amt =
+            prefillInvoice.balanceAmount > 0
+              ? prefillInvoice.balanceAmount
+              : prefillInvoice.totalAmount || 0;
+          setOnAccountAmount(amt > 0 ? String(amt) : "");
+        }
+      } else {
+        setBillPayMap({});
+      }
     });
   }, [selectedPartyId, partyType]);
 
