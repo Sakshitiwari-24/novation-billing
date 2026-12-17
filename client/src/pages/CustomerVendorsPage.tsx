@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Plus, BookOpen, Search, Edit2, Users, Truck, Trash2, Upload, Download } from "lucide-react";
+import { Plus, BookOpen, Search, Edit2, Users, Truck, Trash2, Upload, Download, Printer } from "lucide-react";
 import { api, readApiCache } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
+import { exportToExcel } from "@/lib/export";
 import { exportPartiesToExcel } from "@/lib/partyExcel";
 import { Button, Input, Badge, Dialog, DataTable } from "@/components/ui";
 import { PartyFormModal } from "@/components/PartyFormModal";
@@ -503,6 +504,50 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
       >
         {ledgerData && (
           <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setLedgerData(null);
+                    setImportModalOpen(true);
+                  }}
+                >
+                  <Upload className="h-3.5 w-3.5 text-indigo-600" /> Import
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const rows = ledgerData.rows.map((r: any) => ({
+                      Date: formatDate(r.date),
+                      Type: r.type,
+                      Ref: r.ref,
+                      [ledgerData.isPayable ? "Credit (Purchase)" : "Debit (Bill)"]:
+                        ledgerData.isPayable ? r.credit || 0 : r.debit || 0,
+                      [ledgerData.isPayable ? "Debit (Paid)" : "Credit (Paid)"]:
+                        ledgerData.isPayable ? r.debit || 0 : r.credit || 0,
+                      Balance: r.runningBalance,
+                      Notes: r.notes || "",
+                    }));
+                    exportToExcel(
+                      rows,
+                      `Ledger_${ledgerData.title.replace(/[^a-zA-Z0-9_-]+/g, "_")}_${new Date().toISOString().slice(0, 10)}`,
+                      "Ledger"
+                    );
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5 text-emerald-600" /> Export in Excel
+                </Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => window.print()}>
+                  <Printer className="h-3.5 w-3.5" /> Print
+                </Button>
+              </div>
+            </div>
+
             <div className="flex justify-between rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm">
               <span>{ledgerData.balanceLabel}:</span>
               <span

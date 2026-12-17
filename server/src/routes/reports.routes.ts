@@ -186,20 +186,24 @@ router.get("/sales", requireAuth, async (req, res) => {
   const invoices = await prisma.invoice.findMany({
     where: {
       organizationId: req.user!.organizationId,
-      invoiceType: { in: ["CASH", "CREDIT"] },
+      invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
       status: { notIn: ["CANCELLED", "HELD"] },
       ...(range ? { invoiceDate: range } : {}),
     },
     include: {
       createdBy: { select: { id: true, name: true } },
-      items: { include: { item: { include: { category: true } } } },
+      items: { include: { item: { include: { category: true, brand: true } } } },
     },
     orderBy: { invoiceDate: "desc" },
   });
 
   const byItem: Record<string, { itemName: string; qty: number; revenue: number }> = {};
-  const byCategory: Record<string, { category: string; revenue: number }> = {};
-  const byCustomer: Record<string, { customerName: string; count: number; revenue: number }> = {};
+  const byCategory: Record<string, { category: string; qty: number; revenue: number }> = {};
+  const byBrand: Record<string, { brand: string; qty: number; revenue: number }> = {};
+  const byCustomer: Record<
+    string,
+    { customerName: string; count: number; revenue: number; paidAmount: number; balanceAmount: number }
+  > = {};
   const byStaff: Record<string, { staffName: string; count: number; revenue: number }> = {};
 
   let totalSales = 0;
@@ -210,9 +214,19 @@ router.get("/sales", requireAuth, async (req, res) => {
     totalTax += inv.cgstAmount + inv.sgstAmount + inv.igstAmount;
 
     const cKey = inv.customerName;
-    if (!byCustomer[cKey]) byCustomer[cKey] = { customerName: cKey, count: 0, revenue: 0 };
+    if (!byCustomer[cKey]) {
+      byCustomer[cKey] = {
+        customerName: cKey,
+        count: 0,
+        revenue: 0,
+        paidAmount: 0,
+        balanceAmount: 0,
+      };
+    }
     byCustomer[cKey].count += 1;
     byCustomer[cKey].revenue = round2(byCustomer[cKey].revenue + inv.totalAmount);
+    byCustomer[cKey].paidAmount = round2(byCustomer[cKey].paidAmount + inv.paidAmount);
+    byCustomer[cKey].balanceAmount = round2(byCustomer[cKey].balanceAmount + inv.balanceAmount);
 
     const sKey = inv.createdBy?.name || "System";
     if (!byStaff[sKey]) byStaff[sKey] = { staffName: sKey, count: 0, revenue: 0 };
@@ -220,15 +234,22 @@ router.get("/sales", requireAuth, async (req, res) => {
     byStaff[sKey].revenue = round2(byStaff[sKey].revenue + inv.totalAmount);
 
     for (const line of inv.items) {
+      const lineQty = line.quantity * line.conversionFactor;
       if (!byItem[line.itemId]) {
         byItem[line.itemId] = { itemName: line.itemName, qty: 0, revenue: 0 };
       }
-      byItem[line.itemId].qty += line.quantity * line.conversionFactor;
+      byItem[line.itemId].qty += lineQty;
       byItem[line.itemId].revenue = round2(byItem[line.itemId].revenue + line.totalAmount);
 
       const cat = line.item?.category?.name || "Uncategorized";
-      if (!byCategory[cat]) byCategory[cat] = { category: cat, revenue: 0 };
+      if (!byCategory[cat]) byCategory[cat] = { category: cat, qty: 0, revenue: 0 };
+      byCategory[cat].qty += lineQty;
       byCategory[cat].revenue = round2(byCategory[cat].revenue + line.totalAmount);
+
+      const br = line.item?.brand?.name || "Unbranded";
+      if (!byBrand[br]) byBrand[br] = { brand: br, qty: 0, revenue: 0 };
+      byBrand[br].qty += lineQty;
+      byBrand[br].revenue = round2(byBrand[br].revenue + line.totalAmount);
     }
   }
 
@@ -241,8 +262,101 @@ router.get("/sales", requireAuth, async (req, res) => {
     invoices,
     byItem: Object.values(byItem).sort((a, b) => b.revenue - a.revenue),
     byCategory: Object.values(byCategory).sort((a, b) => b.revenue - a.revenue),
+    byBrand: Object.values(byBrand).sort((a, b) => b.revenue - a.revenue),
     byCustomer: Object.values(byCustomer).sort((a, b) => b.revenue - a.revenue),
     byStaff: Object.values(byStaff).sort((a, b) => b.revenue - a.revenue),
+  });
+});
+
+router.get("/items", requireAuth, async (req, res) => {
+  const items = await prisma.item.findMany({
+    where: { organizationId: req.user!.organizationId, isActive: true },
+    select: {
+      id: true,
+      name: true,
+      sku: true,
+      barcode: true,
+      hsnCode: true,
+      baseUnit: true,
+      gstRate: true,
+      purchasePrice: true,
+      sellingPrice: true,
+      wholesalePrice: true,
+      mrp: true,
+      minStock: true,
+      currentStock: true,
+      rackLocation: true,
+      category: { select: { name: true } },
+      brand: { select: { name: true } },
+    },
+    orderBy: { name: "asc" },
+  });
+
+  const lowStock = items.filter((i) => i.currentStock <= i.minStock);
+
+  const byCat: Record<
+    string,
+    { category: string; itemCount: number; totalStock: number; purchaseValue: number; sellingValue: number }
+  > = {};
+  const byBrand: Record<
+    string,
+    { brand: string; itemCount: number; totalStock: number; purchaseValue: number; sellingValue: number }
+  > = {};
+
+  let totalStockQty = 0;
+  let totalPurchaseValue = 0;
+  let totalSellingValue = 0;
+
+  for (const it of items) {
+    const qty = Number(it.currentStock || 0);
+    const pVal = round2(qty * Number(it.purchasePrice || 0));
+    const sVal = round2(qty * Number(it.sellingPrice || 0));
+    totalStockQty += qty;
+    totalPurchaseValue = round2(totalPurchaseValue + pVal);
+    totalSellingValue = round2(totalSellingValue + sVal);
+
+    const cat = it.category?.name || "Uncategorized";
+    if (!byCat[cat]) {
+      byCat[cat] = { category: cat, itemCount: 0, totalStock: 0, purchaseValue: 0, sellingValue: 0 };
+    }
+    byCat[cat].itemCount += 1;
+    byCat[cat].totalStock += qty;
+    byCat[cat].purchaseValue = round2(byCat[cat].purchaseValue + pVal);
+    byCat[cat].sellingValue = round2(byCat[cat].sellingValue + sVal);
+
+    const br = it.brand?.name || "Unbranded";
+    if (!byBrand[br]) {
+      byBrand[br] = { brand: br, itemCount: 0, totalStock: 0, purchaseValue: 0, sellingValue: 0 };
+    }
+    byBrand[br].itemCount += 1;
+    byBrand[br].totalStock += qty;
+    byBrand[br].purchaseValue = round2(byBrand[br].purchaseValue + pVal);
+    byBrand[br].sellingValue = round2(byBrand[br].sellingValue + sVal);
+  }
+
+  res.json({
+    summary: {
+      totalItems: items.length,
+      totalStockQty: round2(totalStockQty),
+      totalPurchaseValue,
+      totalSellingValue,
+      lowStockCount: lowStock.length,
+    },
+    items: items.map((it) => ({
+      ...it,
+      categoryName: it.category?.name || "Uncategorized",
+      brandName: it.brand?.name || "Unbranded",
+      stockPurchaseValue: round2(Number(it.currentStock || 0) * Number(it.purchasePrice || 0)),
+      stockSellingValue: round2(Number(it.currentStock || 0) * Number(it.sellingPrice || 0)),
+    })),
+    lowStock: lowStock.map((it) => ({
+      ...it,
+      categoryName: it.category?.name || "Uncategorized",
+      brandName: it.brand?.name || "Unbranded",
+      shortage: round2(Math.max(0, Number(it.minStock || 0) - Number(it.currentStock || 0))),
+    })),
+    byCategory: Object.values(byCat).sort((a, b) => b.sellingValue - a.sellingValue),
+    byBrand: Object.values(byBrand).sort((a, b) => b.sellingValue - a.sellingValue),
   });
 });
 

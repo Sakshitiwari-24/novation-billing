@@ -1,107 +1,507 @@
-import React, { useEffect, useState } from "react";
-import { Download, Printer } from "lucide-react";
-import { api } from "@/lib/api";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  Award,
+  BarChart3,
+  Boxes,
+  Download,
+  FileText,
+  FolderKanban,
+  Info,
+  LayoutGrid,
+  PackageCheck,
+  Printer,
+  Search,
+  ShoppingBag,
+  Store,
+  Tag,
+  TrendingUp,
+  AlertTriangle,
+} from "lucide-react";
+import { api, readApiCache } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
 import { exportToCsv, exportToExcel } from "@/lib/export";
 import { Button, Input, Card, DataTable } from "@/components/ui";
 
+type ReportId =
+  | "SALES_BY_CUSTOMER"
+  | "SALES_BY_CATEGORY"
+  | "SALES_BY_BRAND"
+  | "SALES_REGISTER"
+  | "STOCK_SUMMARY"
+  | "ITEM_DETAILS"
+  | "LOW_STOCK_SUMMARY"
+  | "STOCK_BY_CATEGORY"
+  | "STOCK_BY_BRAND"
+  | "GST_SUMMARY"
+  | "PURCHASE_REPORT"
+  | "PROFIT_LOSS";
+
+type CategoryId = "ALL" | "SALES" | "ITEM" | "GST" | "PURCHASE" | "FINANCE";
+
+interface ReportTile {
+  id: ReportId;
+  category: Exclude<CategoryId, "ALL">;
+  title: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+  endpoint: "sales" | "items" | "gst" | "purchases" | "profit-loss";
+}
+
+const REPORT_TILES: ReportTile[] = [
+  // Sales
+  {
+    id: "SALES_BY_CUSTOMER",
+    category: "SALES",
+    title: "Sales By Customer",
+    subtitle: "Revenue by customer",
+    icon: Store,
+    endpoint: "sales",
+  },
+  {
+    id: "SALES_BY_CATEGORY",
+    category: "SALES",
+    title: "Sales By Category",
+    subtitle: "Revenue by product group",
+    icon: Tag,
+    endpoint: "sales",
+  },
+  {
+    id: "SALES_BY_BRAND",
+    category: "SALES",
+    title: "Sales By Brand",
+    subtitle: "Brand portfolio performance",
+    icon: Award,
+    endpoint: "sales",
+  },
+  {
+    id: "SALES_REGISTER",
+    category: "SALES",
+    title: "Sales Register",
+    subtitle: "Invoice-wise sales summary",
+    icon: FileText,
+    endpoint: "sales",
+  },
+  // Item
+  {
+    id: "STOCK_SUMMARY",
+    category: "ITEM",
+    title: "Stock Summary",
+    subtitle: "Current stock position",
+    icon: PackageCheck,
+    endpoint: "items",
+  },
+  {
+    id: "ITEM_DETAILS",
+    category: "ITEM",
+    title: "Item Details",
+    subtitle: "Product master catalogue",
+    icon: Info,
+    endpoint: "items",
+  },
+  {
+    id: "LOW_STOCK_SUMMARY",
+    category: "ITEM",
+    title: "Low Stock Summary",
+    subtitle: "Reorder & replenishment",
+    icon: AlertTriangle,
+    endpoint: "items",
+  },
+  {
+    id: "STOCK_BY_CATEGORY",
+    category: "ITEM",
+    title: "Stock Summary By Category",
+    subtitle: "Inventory by category",
+    icon: FolderKanban,
+    endpoint: "items",
+  },
+  {
+    id: "STOCK_BY_BRAND",
+    category: "ITEM",
+    title: "Stock Summary By Brand",
+    subtitle: "Inventory by brand",
+    icon: Award,
+    endpoint: "items",
+  },
+  // GST, Purchase, Finance
+  {
+    id: "GST_SUMMARY",
+    category: "GST",
+    title: "GSTR-1 & ITC Summary",
+    subtitle: "HSN & tax summary",
+    icon: BarChart3,
+    endpoint: "gst",
+  },
+  {
+    id: "PURCHASE_REPORT",
+    category: "PURCHASE",
+    title: "Purchase Report",
+    subtitle: "Vendor bills & GRNs",
+    icon: ShoppingBag,
+    endpoint: "purchases",
+  },
+  {
+    id: "PROFIT_LOSS",
+    category: "FINANCE",
+    title: "Profit & Loss",
+    subtitle: "Gross margin & net profit",
+    icon: TrendingUp,
+    endpoint: "profit-loss",
+  },
+];
+
+const CATEGORIES: { id: CategoryId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: "ALL", label: "All Reports", icon: LayoutGrid },
+  { id: "SALES", label: "Sales", icon: Store },
+  { id: "ITEM", label: "Item", icon: Boxes },
+  { id: "GST", label: "GST", icon: FileText },
+  { id: "PURCHASE", label: "Purchase", icon: ShoppingBag },
+  { id: "FINANCE", label: "Profit & Loss", icon: TrendingUp },
+];
+
 export function ReportsPage() {
-  const [tab, setTab] = useState<"SALES" | "PURCHASE" | "PL" | "GST">("SALES");
+  const [selectedCategory, setSelectedCategory] = useState<CategoryId>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeReport, setActiveReport] = useState<ReportTile | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
 
-  const load = async () => {
+  const loadReport = async (tile: ReportTile, customFrom = from, customTo = to) => {
     const params = new URLSearchParams();
-    if (from) params.set("from", from);
-    if (to) params.set("to", to);
+    if (customFrom) params.set("from", customFrom);
+    if (customTo) params.set("to", customTo);
     const qs = params.toString() ? `?${params.toString()}` : "";
-
-    if (tab === "SALES") setData(await api(`/reports/sales${qs}`));
-    else if (tab === "PURCHASE") setData(await api(`/reports/purchases${qs}`));
-    else if (tab === "PL") setData(await api(`/reports/profit-loss${qs}`));
-    else setData(await api(`/reports/gst${qs}`));
+    const path = `/reports/${tile.endpoint}${qs}`;
+    const cached = readApiCache(path);
+    if (cached) setData(cached);
+    else setLoading(true);
+    try {
+      const fresh = await api(path);
+      setData(fresh);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    load();
-  }, [tab]);
+    if (activeReport) {
+      loadReport(activeReport);
+    }
+  }, [activeReport]);
+
+  const visibleSections = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const cats = CATEGORIES.filter((c) => c.id !== "ALL").filter(
+      (c) => selectedCategory === "ALL" || c.id === selectedCategory
+    );
+    return cats
+      .map((cat) => ({
+        ...cat,
+        tiles: REPORT_TILES.filter(
+          (t) =>
+            t.category === cat.id &&
+            (!q ||
+              t.title.toLowerCase().includes(q) ||
+              t.subtitle.toLowerCase().includes(q))
+        ),
+      }))
+      .filter((sec) => sec.tiles.length > 0);
+  }, [selectedCategory, searchQuery]);
 
   const getExportRows = (): Record<string, unknown>[] => {
-    if (!data) return [];
-    if (tab === "SALES") {
-      return (data.invoices || []).map((i: any) => ({
-        InvoiceNumber: i.invoiceNumber,
-        Date: formatDate(i.invoiceDate),
-        Customer: i.customerName,
-        Type: i.invoiceType,
-        Taxable: i.taxableAmount,
-        CGST: i.cgstAmount,
-        SGST: i.sgstAmount,
-        IGST: i.igstAmount,
-        Total: i.totalAmount,
-        Status: i.status,
-      }));
+    if (!data || !activeReport) return [];
+    switch (activeReport.id) {
+      case "SALES_BY_CUSTOMER":
+        return (data.byCustomer || []).map((r: any) => ({
+          Customer: r.customerName,
+          Invoices: r.count,
+          TotalSales: r.revenue,
+          Received: r.paidAmount,
+          Balance: r.balanceAmount,
+        }));
+      case "SALES_BY_CATEGORY":
+        return (data.byCategory || []).map((r: any) => ({
+          Category: r.category,
+          QuantitySold: r.qty,
+          Revenue: r.revenue,
+        }));
+      case "SALES_BY_BRAND":
+        return (data.byBrand || []).map((r: any) => ({
+          Brand: r.brand,
+          QuantitySold: r.qty,
+          Revenue: r.revenue,
+        }));
+      case "SALES_REGISTER":
+        return (data.invoices || []).map((i: any) => ({
+          InvoiceNumber: i.invoiceNumber,
+          Date: formatDate(i.invoiceDate),
+          Customer: i.customerName,
+          Type: i.invoiceType,
+          Taxable: i.taxableAmount,
+          CGST: i.cgstAmount,
+          SGST: i.sgstAmount,
+          IGST: i.igstAmount,
+          Total: i.totalAmount,
+          Status: i.status,
+        }));
+      case "STOCK_SUMMARY":
+        return (data.items || []).map((i: any) => ({
+          Item: i.name,
+          Category: i.categoryName,
+          Brand: i.brandName,
+          Unit: i.baseUnit,
+          StockQty: i.currentStock,
+          PurchaseValue: i.stockPurchaseValue,
+          SellingValue: i.stockSellingValue,
+        }));
+      case "ITEM_DETAILS":
+        return (data.items || []).map((i: any) => ({
+          Name: i.name,
+          SKU: i.sku,
+          Barcode: i.barcode || "",
+          Category: i.categoryName,
+          Brand: i.brandName,
+          HSN: i.hsnCode || "",
+          Unit: i.baseUnit,
+          GST: i.gstRate,
+          PurchasePrice: i.purchasePrice,
+          SellingPrice: i.sellingPrice,
+          MRP: i.mrp,
+          Rack: i.rackLocation || "",
+        }));
+      case "LOW_STOCK_SUMMARY":
+        return (data.lowStock || []).map((i: any) => ({
+          Item: i.name,
+          Category: i.categoryName,
+          Brand: i.brandName,
+          CurrentStock: i.currentStock,
+          MinStock: i.minStock,
+          Shortage: i.shortage,
+          Unit: i.baseUnit,
+        }));
+      case "STOCK_BY_CATEGORY":
+        return (data.byCategory || []).map((c: any) => ({
+          Category: c.category,
+          Items: c.itemCount,
+          TotalStock: c.totalStock,
+          PurchaseValue: c.purchaseValue,
+          SellingValue: c.sellingValue,
+        }));
+      case "STOCK_BY_BRAND":
+        return (data.byBrand || []).map((b: any) => ({
+          Brand: b.brand,
+          Items: b.itemCount,
+          TotalStock: b.totalStock,
+          PurchaseValue: b.purchaseValue,
+          SellingValue: b.sellingValue,
+        }));
+      case "PURCHASE_REPORT":
+        return (data.purchases || []).map((p: any) => ({
+          PurchaseNumber: p.purchaseNumber,
+          Date: formatDate(p.purchaseDate),
+          Vendor: p.vendor?.name,
+          BillNo: p.vendorBillNo || "",
+          Total: p.totalAmount,
+          Status: p.status,
+        }));
+      case "PROFIT_LOSS":
+        return data.itemMargins || [];
+      case "GST_SUMMARY":
+        return data.gstr1?.hsnSummary || [];
     }
-    if (tab === "PURCHASE") {
-      return (data.purchases || []).map((p: any) => ({
-        PurchaseNumber: p.purchaseNumber,
-        Date: formatDate(p.purchaseDate),
-        Vendor: p.vendor?.name,
-        BillNo: p.vendorBillNo || "",
-        Total: p.totalAmount,
-        Status: p.status,
-      }));
-    }
-    if (tab === "PL") {
-      return data.itemMargins || [];
-    }
-    return data.gstr1?.hsnSummary || [];
   };
 
+  // ==================== TILE DIRECTORY VIEW ====================
+  if (!activeReport) {
+    return (
+      <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm md:flex-row min-h-[75vh]">
+        {/* Left Dark-Blue Categories Sidebar */}
+        <aside className="w-full shrink-0 bg-gradient-to-b from-[#0f2b6b] to-[#0b1f4e] p-4 text-white md:w-60">
+          <div className="mb-5 flex items-center gap-2.5 px-2 pt-1">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/30 text-blue-200">
+              <LayoutGrid className="h-4 w-4" />
+            </div>
+            <span className="text-base font-bold tracking-tight">Reports</span>
+          </div>
+
+          <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-wider text-blue-200/70">
+            Categories
+          </p>
+
+          <nav className="space-y-1">
+            {CATEGORIES.map((cat) => {
+              const count =
+                cat.id === "ALL"
+                  ? REPORT_TILES.length
+                  : REPORT_TILES.filter((t) => t.category === cat.id).length;
+              const active = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-white/15 text-white shadow-xs"
+                      : "text-blue-100/80 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <span>{cat.label}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      active ? "bg-blue-400/30 text-white" : "bg-white/10 text-blue-200"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mt-6 border-t border-white/10 pt-3 px-2 text-[11px] text-blue-200/70">
+            {CATEGORIES.length - 1} Categories • {REPORT_TILES.length} Reports
+          </div>
+        </aside>
+
+        {/* Right Tiles Content Area */}
+        <div className="flex-1 p-5 sm:p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Business Reports</h2>
+              <p className="text-xs text-slate-500">
+                Select any report tile to view live analytics, filter by date, and export.
+              </p>
+            </div>
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Input
+                placeholder="Search reports"
+                className="pl-9 bg-white"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {visibleSections.length === 0 ? (
+            <Card className="p-8 text-center text-sm text-slate-500">
+              No reports match "{searchQuery}".
+            </Card>
+          ) : (
+            <div className="space-y-6">
+              {visibleSections.map((sec) => {
+                const SecIcon = sec.icon;
+                return (
+                  <div key={sec.id} className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-indigo-50 text-indigo-600">
+                        <SecIcon className="h-3.5 w-3.5" />
+                      </span>
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        {sec.label}
+                      </h3>
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        {sec.tiles.length}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      {sec.tiles.map((tile) => {
+                        const Icon = tile.icon;
+                        return (
+                          <button
+                            key={tile.id}
+                            type="button"
+                            onClick={() => {
+                              setData(null);
+                              setActiveReport(tile);
+                            }}
+                            className="group flex items-start gap-3 rounded-xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs transition-all hover:border-indigo-400 hover:shadow-md cursor-pointer"
+                          >
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors group-hover:border-indigo-200 group-hover:bg-indigo-50 group-hover:text-indigo-600">
+                              <Icon className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-slate-900 group-hover:text-indigo-700">
+                                {tile.title}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-500 leading-snug">
+                                {tile.subtitle}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== ACTIVE REPORT DETAIL VIEW ====================
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              { id: "SALES", label: "Sales Report" },
-              { id: "PURCHASE", label: "Purchase Report" },
-              { id: "PL", label: "Profit & Loss / Margin" },
-              { id: "GST", label: "GSTR-1 & ITC" },
-            ] as const
-          ).map((t) => (
-            <Button
-              key={t.id}
-              size="sm"
-              variant={tab === t.id ? "primary" : "outline"}
-              onClick={() => {
-                setData(null);
-                setTab(t.id);
-              }}
-            >
-              {t.label}
-            </Button>
-          ))}
+        <div className="flex items-center gap-3">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setActiveReport(null);
+              setData(null);
+            }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Reports
+          </Button>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">{activeReport.title}</h2>
+            <p className="text-xs text-slate-500">{activeReport.subtitle}</p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Input type="date" className="w-36" value={from} onChange={(e) => setFrom(e.target.value)} />
-          <Input type="date" className="w-36" value={to} onChange={(e) => setTo(e.target.value)} />
-          <Button size="sm" variant="outline" onClick={load}>
-            Apply
-          </Button>
+          {activeReport.endpoint !== "items" && (
+            <>
+              <Input
+                type="date"
+                className="w-36"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+              <Input
+                type="date"
+                className="w-36"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => loadReport(activeReport, from, to)}
+              >
+                Apply
+              </Button>
+            </>
+          )}
           <Button
             size="sm"
             variant="outline"
-            onClick={() => exportToExcel(getExportRows(), `Novation_${tab}_Report`)}
+            onClick={() => exportToExcel(getExportRows(), `Novation_${activeReport.id}`)}
           >
-            <Download className="h-3.5 w-3.5" /> Excel
+            <Download className="h-3.5 w-3.5 text-emerald-600" /> Excel
           </Button>
           <Button
             size="sm"
             variant="outline"
-            onClick={() => exportToCsv(getExportRows(), `Novation_${tab}_Report`)}
+            onClick={() => exportToCsv(getExportRows(), `Novation_${activeReport.id}`)}
           >
             CSV
           </Button>
@@ -111,87 +511,305 @@ export function ReportsPage() {
         </div>
       </div>
 
-      {!data ? (
+      {loading && !data ? (
         <p className="text-sm text-slate-400">Loading report...</p>
-      ) : tab === "SALES" ? (
+      ) : !data ? null : activeReport.id === "SALES_BY_CUSTOMER" ? (
+        <DataTable
+          data={data.byCustomer || []}
+          columns={[
+            { accessorKey: "customerName", header: "Customer" },
+            { accessorKey: "count", header: "Invoices" },
+            {
+              accessorKey: "revenue",
+              header: "Total Sales",
+              cell: ({ row }) => (
+                <span className="font-semibold">{formatINR(row.original.revenue)}</span>
+              ),
+            },
+            {
+              accessorKey: "paidAmount",
+              header: "Received",
+              cell: ({ row }) => (
+                <span className="text-emerald-700">{formatINR(row.original.paidAmount)}</span>
+              ),
+            },
+            {
+              accessorKey: "balanceAmount",
+              header: "Balance Due",
+              cell: ({ row }) => (
+                <span className="text-rose-600">{formatINR(row.original.balanceAmount)}</span>
+              ),
+            },
+          ]}
+        />
+      ) : activeReport.id === "SALES_BY_CATEGORY" ? (
+        <DataTable
+          data={data.byCategory || []}
+          columns={[
+            { accessorKey: "category", header: "Category" },
+            { accessorKey: "qty", header: "Qty Sold" },
+            {
+              accessorKey: "revenue",
+              header: "Revenue",
+              cell: ({ row }) => (
+                <span className="font-semibold">{formatINR(row.original.revenue)}</span>
+              ),
+            },
+          ]}
+        />
+      ) : activeReport.id === "SALES_BY_BRAND" ? (
+        <DataTable
+          data={data.byBrand || []}
+          columns={[
+            { accessorKey: "brand", header: "Brand" },
+            { accessorKey: "qty", header: "Qty Sold" },
+            {
+              accessorKey: "revenue",
+              header: "Revenue",
+              cell: ({ row }) => (
+                <span className="font-semibold">{formatINR(row.original.revenue)}</span>
+              ),
+            },
+          ]}
+        />
+      ) : activeReport.id === "SALES_REGISTER" ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Card className="p-4">
               <p className="text-xs text-slate-500">Invoices</p>
-              <p className="text-xl font-bold">{data.summary.invoiceCount}</p>
+              <p className="text-xl font-bold">{data.summary?.invoiceCount ?? 0}</p>
             </Card>
             <Card className="p-4">
               <p className="text-xs text-slate-500">Total Sales</p>
-              <p className="text-xl font-bold text-indigo-700">{formatINR(data.summary.totalSales)}</p>
+              <p className="text-xl font-bold text-indigo-700">
+                {formatINR(data.summary?.totalSales)}
+              </p>
             </Card>
             <Card className="p-4">
               <p className="text-xs text-slate-500">Total GST Collected</p>
-              <p className="text-xl font-bold">{formatINR(data.summary.totalTax)}</p>
+              <p className="text-xl font-bold">{formatINR(data.summary?.totalTax)}</p>
             </Card>
           </div>
-
           <DataTable
-            data={data.byItem || []}
+            data={data.invoices || []}
             columns={[
-              { accessorKey: "itemName", header: "Item Name" },
-              { accessorKey: "qty", header: "Qty Sold (Base Units)" },
+              { accessorKey: "invoiceNumber", header: "Invoice #" },
               {
-                accessorKey: "revenue",
-                header: "Revenue",
-                cell: ({ row }) => formatINR(row.original.revenue),
+                accessorKey: "invoiceDate",
+                header: "Date",
+                cell: ({ row }) => formatDate(row.original.invoiceDate),
               },
-            ]}
-          />
-        </div>
-      ) : tab === "PURCHASE" ? (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Card className="p-4">
-              <p className="text-xs text-slate-500">Purchase Bills</p>
-              <p className="text-xl font-bold">{data.summary.count}</p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-slate-500">Total Purchases</p>
-              <p className="text-xl font-bold">{formatINR(data.summary.totalPurchases)}</p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-slate-500">Input GST (ITC)</p>
-              <p className="text-xl font-bold text-emerald-700">{formatINR(data.summary.totalGst)}</p>
-            </Card>
-          </div>
-          <DataTable
-            data={data.purchases || []}
-            columns={[
-              { accessorKey: "purchaseNumber", header: "Doc #" },
-              { accessorKey: "purchaseDate", header: "Date", cell: ({ row }) => formatDate(row.original.purchaseDate) },
-              { accessorKey: "vendor.name", header: "Vendor" },
-              { accessorKey: "totalAmount", header: "Amount", cell: ({ row }) => formatINR(row.original.totalAmount) },
+              { accessorKey: "customerName", header: "Customer" },
+              { accessorKey: "invoiceType", header: "Type" },
+              {
+                accessorKey: "taxableAmount",
+                header: "Taxable",
+                cell: ({ row }) => formatINR(row.original.taxableAmount),
+              },
+              {
+                accessorKey: "totalAmount",
+                header: "Total",
+                cell: ({ row }) => (
+                  <span className="font-semibold">{formatINR(row.original.totalAmount)}</span>
+                ),
+              },
               { accessorKey: "status", header: "Status" },
             ]}
           />
         </div>
-      ) : tab === "PL" ? (
+      ) : activeReport.id === "STOCK_SUMMARY" ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
             <Card className="p-4">
-              <p className="text-xs text-slate-500">Taxable Revenue</p>
-              <p className="text-lg font-bold">{formatINR(data.summary.totalRevenue)}</p>
+              <p className="text-xs text-slate-500">Total Items</p>
+              <p className="text-xl font-bold">{data.summary?.totalItems ?? 0}</p>
             </Card>
             <Card className="p-4">
-              <p className="text-xs text-slate-500">Cost of Goods</p>
-              <p className="text-lg font-bold">{formatINR(data.summary.totalCost)}</p>
+              <p className="text-xs text-slate-500">Total Stock Qty</p>
+              <p className="text-xl font-bold">{data.summary?.totalStockQty ?? 0}</p>
             </Card>
             <Card className="p-4">
-              <p className="text-xs text-slate-500">Gross Profit</p>
-              <p className="text-lg font-bold text-emerald-700">{formatINR(data.summary.grossProfit)}</p>
+              <p className="text-xs text-slate-500">Purchase Valuation</p>
+              <p className="text-xl font-bold">{formatINR(data.summary?.totalPurchaseValue)}</p>
             </Card>
             <Card className="p-4">
-              <p className="text-xs text-slate-500">Expenses</p>
-              <p className="text-lg font-bold text-rose-600">{formatINR(data.summary.totalExpenses)}</p>
+              <p className="text-xs text-slate-500">Selling Valuation</p>
+              <p className="text-xl font-bold text-indigo-700">
+                {formatINR(data.summary?.totalSellingValue)}
+              </p>
+            </Card>
+          </div>
+          <DataTable
+            data={data.items || []}
+            columns={[
+              { accessorKey: "name", header: "Item" },
+              { accessorKey: "categoryName", header: "Category" },
+              { accessorKey: "brandName", header: "Brand" },
+              {
+                accessorKey: "currentStock",
+                header: "Stock",
+                cell: ({ row }: any) => `${row.original.currentStock} ${row.original.baseUnit || ""}`,
+              },
+              {
+                accessorKey: "stockPurchaseValue",
+                header: "Purchase Value",
+                cell: ({ row }) => formatINR(row.original.stockPurchaseValue),
+              },
+              {
+                accessorKey: "stockSellingValue",
+                header: "Selling Value",
+                cell: ({ row }) => (
+                  <span className="font-semibold">{formatINR(row.original.stockSellingValue)}</span>
+                ),
+              },
+            ]}
+          />
+        </div>
+      ) : activeReport.id === "ITEM_DETAILS" ? (
+        <DataTable
+          data={data.items || []}
+          columns={[
+            { accessorKey: "name", header: "Product Name" },
+            { accessorKey: "sku", header: "SKU / Code" },
+            { accessorKey: "categoryName", header: "Category" },
+            { accessorKey: "brandName", header: "Brand" },
+            { accessorKey: "hsnCode", header: "HSN" },
+            { accessorKey: "gstRate", header: "GST %" },
+            {
+              accessorKey: "purchasePrice",
+              header: "Purchase",
+              cell: ({ row }) => formatINR(row.original.purchasePrice),
+            },
+            {
+              accessorKey: "sellingPrice",
+              header: "Selling",
+              cell: ({ row }) => (
+                <span className="font-semibold">{formatINR(row.original.sellingPrice)}</span>
+              ),
+            },
+            {
+              accessorKey: "mrp",
+              header: "MRP",
+              cell: ({ row }) => formatINR(row.original.mrp),
+            },
+          ]}
+        />
+      ) : activeReport.id === "LOW_STOCK_SUMMARY" ? (
+        <DataTable
+          data={data.lowStock || []}
+          columns={[
+            { accessorKey: "name", header: "Item" },
+            { accessorKey: "categoryName", header: "Category" },
+            { accessorKey: "brandName", header: "Brand" },
+            {
+              accessorKey: "currentStock",
+              header: "Current Stock",
+              cell: ({ row }: any) => (
+                <span className="font-semibold text-rose-600">
+                  {row.original.currentStock} {row.original.baseUnit || ""}
+                </span>
+              ),
+            },
+            { accessorKey: "minStock", header: "Min Stock" },
+            {
+              accessorKey: "shortage",
+              header: "Shortage",
+              cell: ({ row }: any) => `${row.original.shortage} ${row.original.baseUnit || ""}`,
+            },
+          ]}
+        />
+      ) : activeReport.id === "STOCK_BY_CATEGORY" ? (
+        <DataTable
+          data={data.byCategory || []}
+          columns={[
+            { accessorKey: "category", header: "Category" },
+            { accessorKey: "itemCount", header: "Products" },
+            { accessorKey: "totalStock", header: "Total Stock Qty" },
+            {
+              accessorKey: "purchaseValue",
+              header: "Purchase Value",
+              cell: ({ row }) => formatINR(row.original.purchaseValue),
+            },
+            {
+              accessorKey: "sellingValue",
+              header: "Selling Value",
+              cell: ({ row }) => (
+                <span className="font-semibold">{formatINR(row.original.sellingValue)}</span>
+              ),
+            },
+          ]}
+        />
+      ) : activeReport.id === "STOCK_BY_BRAND" ? (
+        <DataTable
+          data={data.byBrand || []}
+          columns={[
+            { accessorKey: "brand", header: "Brand" },
+            { accessorKey: "itemCount", header: "Products" },
+            { accessorKey: "totalStock", header: "Total Stock Qty" },
+            {
+              accessorKey: "purchaseValue",
+              header: "Purchase Value",
+              cell: ({ row }) => formatINR(row.original.purchaseValue),
+            },
+            {
+              accessorKey: "sellingValue",
+              header: "Selling Value",
+              cell: ({ row }) => (
+                <span className="font-semibold">{formatINR(row.original.sellingValue)}</span>
+              ),
+            },
+          ]}
+        />
+      ) : activeReport.id === "PURCHASE_REPORT" ? (
+        <div className="space-y-4">
+          <Card className="p-4">
+            <p className="text-xs text-slate-500">Total Purchases</p>
+            <p className="text-xl font-bold">{formatINR(data.summary?.totalPurchases)}</p>
+          </Card>
+          <DataTable
+            data={data.purchases || []}
+            columns={[
+              { accessorKey: "purchaseNumber", header: "Purchase #" },
+              {
+                accessorKey: "purchaseDate",
+                header: "Date",
+                cell: ({ row }) => formatDate(row.original.purchaseDate),
+              },
+              { accessorKey: "vendor.name", header: "Vendor" },
+              { accessorKey: "vendorBillNo", header: "Vendor Bill" },
+              {
+                accessorKey: "totalAmount",
+                header: "Total",
+                cell: ({ row }) => formatINR(row.original.totalAmount),
+              },
+              { accessorKey: "status", header: "Status" },
+            ]}
+          />
+        </div>
+      ) : activeReport.id === "PROFIT_LOSS" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Sales Revenue (Excl. Tax)</p>
+              <p className="text-lg font-bold">{formatINR(data.salesRevenue)}</p>
             </Card>
             <Card className="p-4">
-              <p className="text-xs text-slate-500">Net Profit</p>
-              <p className="text-lg font-bold text-indigo-700">{formatINR(data.summary.netProfit)}</p>
+              <p className="text-xs text-slate-500">COGS</p>
+              <p className="text-lg font-bold">{formatINR(data.cogs)}</p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Gross Profit ({data.grossMarginPct}%)</p>
+              <p className="text-lg font-bold text-emerald-700">{formatINR(data.grossProfit)}</p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Net Profit (After Expenses)</p>
+              <p
+                className={`text-lg font-bold ${
+                  data.netProfit >= 0 ? "text-emerald-700" : "text-rose-600"
+                }`}
+              >
+                {formatINR(data.netProfit)}
+              </p>
             </Card>
           </div>
           <DataTable
@@ -199,43 +817,78 @@ export function ReportsPage() {
             columns={[
               { accessorKey: "itemName", header: "Item" },
               { accessorKey: "qty", header: "Qty Sold" },
-              { accessorKey: "revenue", header: "Revenue", cell: ({ row }) => formatINR(row.original.revenue) },
-              { accessorKey: "cost", header: "Cost", cell: ({ row }) => formatINR(row.original.cost) },
-              { accessorKey: "profit", header: "Gross Profit", cell: ({ row }) => formatINR(row.original.profit) },
-              { accessorKey: "marginPct", header: "Margin %", cell: ({ row }) => `${row.original.marginPct}%` },
+              {
+                accessorKey: "revenue",
+                header: "Revenue",
+                cell: ({ row }) => formatINR(row.original.revenue),
+              },
+              {
+                accessorKey: "cost",
+                header: "Cost",
+                cell: ({ row }) => formatINR(row.original.cost),
+              },
+              {
+                accessorKey: "margin",
+                header: "Gross Margin",
+                cell: ({ row }) => (
+                  <span className="font-semibold text-emerald-700">
+                    {formatINR(row.original.margin)}
+                  </span>
+                ),
+              },
             ]}
           />
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Card className="p-4">
-              <p className="text-xs text-slate-500">B2B Taxable ({data.gstr1.b2bCount})</p>
-              <p className="text-lg font-bold">{formatINR(data.gstr1.b2bTaxable)}</p>
+              <p className="text-xs text-slate-500">Output GST (Sales)</p>
+              <p className="text-lg font-bold">{formatINR(data.gstr1?.outputTotalTax)}</p>
+              <p className="text-[11px] text-slate-400">
+                CGST {formatINR(data.gstr1?.outputCgst)} • SGST {formatINR(data.gstr1?.outputSgst)} • IGST{" "}
+                {formatINR(data.gstr1?.outputIgst)}
+              </p>
             </Card>
             <Card className="p-4">
-              <p className="text-xs text-slate-500">B2C Taxable ({data.gstr1.b2cCount})</p>
-              <p className="text-lg font-bold">{formatINR(data.gstr1.b2cTaxable)}</p>
+              <p className="text-xs text-slate-500">Input Tax Credit (Purchases)</p>
+              <p className="text-lg font-bold text-emerald-700">
+                {formatINR(data.gstr3b?.inputTaxCredit)}
+              </p>
             </Card>
             <Card className="p-4">
-              <p className="text-xs text-slate-500">Output Tax (GSTR-1)</p>
-              <p className="text-lg font-bold text-rose-600">{formatINR(data.gstr1.outputTax)}</p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-slate-500">Net GST Payable (Output - ITC)</p>
-              <p className="text-lg font-bold text-indigo-700">{formatINR(data.itc.netGstPayable)}</p>
+              <p className="text-xs text-slate-500">Net GST Payable</p>
+              <p className="text-lg font-bold text-indigo-700">
+                {formatINR(data.gstr3b?.netGstPayable)}
+              </p>
             </Card>
           </div>
           <DataTable
-            data={data.gstr1.hsnSummary || []}
+            data={data.gstr1?.hsnSummary || []}
             columns={[
-              { accessorKey: "hsnCode", header: "HSN Code" },
-              { accessorKey: "qty", header: "Total Qty" },
-              { accessorKey: "taxableValue", header: "Taxable Value", cell: ({ row }) => formatINR(row.original.taxableValue) },
-              { accessorKey: "cgst", header: "CGST", cell: ({ row }) => formatINR(row.original.cgst) },
-              { accessorKey: "sgst", header: "SGST", cell: ({ row }) => formatINR(row.original.sgst) },
-              { accessorKey: "igst", header: "IGST", cell: ({ row }) => formatINR(row.original.igst) },
-              { accessorKey: "totalTax", header: "Total Tax", cell: ({ row }) => formatINR(row.original.totalTax) },
+              { accessorKey: "hsn", header: "HSN/SAC" },
+              { accessorKey: "gstRate", header: "GST %" },
+              { accessorKey: "qty", header: "Qty" },
+              {
+                accessorKey: "taxable",
+                header: "Taxable",
+                cell: ({ row }) => formatINR(row.original.taxable),
+              },
+              {
+                accessorKey: "cgst",
+                header: "CGST",
+                cell: ({ row }) => formatINR(row.original.cgst),
+              },
+              {
+                accessorKey: "sgst",
+                header: "SGST",
+                cell: ({ row }) => formatINR(row.original.sgst),
+              },
+              {
+                accessorKey: "igst",
+                header: "IGST",
+                cell: ({ row }) => formatINR(row.original.igst),
+              },
             ]}
           />
         </div>
