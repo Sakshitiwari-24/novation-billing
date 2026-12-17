@@ -39,7 +39,11 @@ export function InvoicesPage() {
   const [printInv, setPrintInv] = useState<PrintableInvoice | null>(null);
   const [returnInv, setReturnInv] = useState<any | null>(null);
   const [returnReason, setReturnReason] = useState("Customer Return");
-  const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
+  const [actionMenu, setActionMenu] = useState<{
+    inv: any;
+    top: number;
+    right: number;
+  } | null>(null);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportScope, setExportScope] = useState<"ALL" | "FILTERED" | "SELECTED">("FILTERED");
@@ -365,7 +369,11 @@ export function InvoicesPage() {
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => {
-        const s = row.original.status;
+        const rawStatus = row.original.status;
+        const isInvoiceDoc = ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(
+          row.original.invoiceType
+        );
+        const s = rawStatus === "ISSUED" && isInvoiceDoc ? "UNPAID" : rawStatus;
         return (
           <Badge
             variant={
@@ -388,17 +396,22 @@ export function InvoicesPage() {
       header: "Actions",
       cell: ({ row }) => {
         const inv = row.original;
-        const isUnpaid =
-          inv.balanceAmount > 0 &&
-          inv.status !== "CANCELLED" &&
-          inv.status !== "HELD" &&
-          ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType);
 
         return (
-          <div className="relative flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5">
             <Button size="sm" variant="outline" onClick={() => setPrintInv(inv)} title="Print / Save PDF">
               <Printer className="h-3.5 w-3.5" />
             </Button>
+            {inv.status !== "CANCELLED" && inv.invoiceType !== "CREDIT_NOTE" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => navigate("/create-invoice", { state: { editInvoice: inv } })}
+                title="Edit Invoice"
+              >
+                <Edit2 className="h-3.5 w-3.5 text-slate-700" />
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -408,124 +421,27 @@ export function InvoicesPage() {
             >
               <ArrowDownLeft className="h-3.5 w-3.5" /> Payment In
             </Button>
-
-            <div className="relative">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setOpenActionMenuId((prev) => (prev === inv.id ? null : inv.id))
-                }
-                title="More Actions"
-              >
-                <MoreVertical className="h-3.5 w-3.5 text-slate-600" />
-              </Button>
-
-              {openActionMenuId === inv.id && (
-                <div
-                  className="absolute right-0 top-9 z-40 w-52 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl"
-                  onMouseLeave={() => setOpenActionMenuId(null)}
-                >
-                  {isUnpaid && inv.customerId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenActionMenuId(null);
-                        openPayModal(inv);
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                    >
-                      <IndianRupee className="h-3.5 w-3.5" /> Quick Pay Outstanding
-                    </button>
-                  )}
-                  {isUnpaid && (
-                    <a
-                      href={getDueReminderLink(inv)}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={() => setOpenActionMenuId(null)}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Reminder
-                    </a>
-                  )}
-                  {inv.status !== "CANCELLED" && inv.invoiceType !== "CREDIT_NOTE" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenActionMenuId(null);
-                        navigate("/create-invoice", { state: { editInvoice: inv } });
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Edit2 className="h-3.5 w-3.5" /> Edit Invoice
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenActionMenuId(null);
-                      navigate("/create-invoice", { state: { duplicateFrom: inv } });
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-indigo-700 hover:bg-indigo-50 cursor-pointer"
-                  >
-                    <Copy className="h-3.5 w-3.5" /> Duplicate Invoice
-                  </button>
-                  {inv.status !== "CANCELLED" &&
-                    ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenActionMenuId(null);
-                          handleConvertToChallan(inv);
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                      >
-                        <Truck className="h-3.5 w-3.5" /> Convert to Del. Challan
-                      </button>
-                    )}
-                  {(inv.status === "HELD" ||
-                    inv.invoiceType === "QUOTATION" ||
-                    inv.invoiceType === "PROFORMA") && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenActionMenuId(null);
-                        handleConvert(inv);
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-indigo-700 hover:bg-indigo-50 cursor-pointer"
-                    >
-                      <ArrowRightLeft className="h-3.5 w-3.5" /> Convert to Tax Invoice
-                    </button>
-                  )}
-                  {inv.status !== "CANCELLED" &&
-                    ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType) && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenActionMenuId(null);
-                            setReturnInv(inv);
-                          }}
-                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-amber-700 hover:bg-amber-50 cursor-pointer"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" /> Sales Return / Credit Note
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenActionMenuId(null);
-                            handleCancel(inv);
-                          }}
-                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-700 hover:bg-rose-50 cursor-pointer"
-                        >
-                          <XCircle className="h-3.5 w-3.5" /> Cancel Invoice
-                        </button>
-                      </>
-                    )}
-                </div>
-              )}
-            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const menuHeight = 230;
+                const spaceBelow = window.innerHeight - rect.bottom;
+                const top =
+                  spaceBelow < menuHeight && rect.top > menuHeight
+                    ? rect.top - menuHeight
+                    : rect.bottom + 6;
+                const right = Math.max(12, window.innerWidth - rect.right);
+                setActionMenu((prev) =>
+                  prev?.inv.id === inv.id ? null : { inv, top, right }
+                );
+              }}
+              title="More Actions"
+            >
+              <MoreVertical className="h-3.5 w-3.5 text-slate-600" />
+            </Button>
           </div>
         );
       },
@@ -834,7 +750,7 @@ export function InvoicesPage() {
                 <option value="">All Statuses</option>
                 <option value="PAID">Paid</option>
                 <option value="PARTIAL">Partial</option>
-                <option value="ISSUED">Issued / Unpaid</option>
+                <option value="UNPAID">Unpaid</option>
                 <option value="CANCELLED">Cancelled</option>
               </Select>
             </div>
@@ -861,6 +777,113 @@ export function InvoicesPage() {
           </div>
         </div>
       </Dialog>
+
+      {actionMenu && (() => {
+        const inv = actionMenu.inv;
+        const isUnpaid =
+          inv.balanceAmount > 0 &&
+          inv.status !== "CANCELLED" &&
+          inv.status !== "HELD" &&
+          ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType);
+        return (
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setActionMenu(null)}
+            />
+            <div
+              style={{ top: actionMenu.top, right: actionMenu.right }}
+              className="fixed z-50 w-56 rounded-xl border border-slate-200 bg-white py-1.5 shadow-2xl"
+            >
+              {isUnpaid && inv.customerId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionMenu(null);
+                    openPayModal(inv);
+                  }}
+                  className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                >
+                  <IndianRupee className="h-3.5 w-3.5" /> Quick Pay Outstanding
+                </button>
+              )}
+              {isUnpaid && (
+                <a
+                  href={getDueReminderLink(inv)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => setActionMenu(null)}
+                  className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Reminder
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  navigate("/create-invoice", { state: { duplicateFrom: inv } });
+                }}
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" /> Duplicate Invoice
+              </button>
+              {inv.status !== "CANCELLED" &&
+                ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionMenu(null);
+                      handleConvertToChallan(inv);
+                    }}
+                    className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                  >
+                    <Truck className="h-3.5 w-3.5" /> Convert to Del. Challan
+                  </button>
+                )}
+              {(inv.status === "HELD" ||
+                inv.invoiceType === "QUOTATION" ||
+                inv.invoiceType === "PROFORMA") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionMenu(null);
+                    handleConvert(inv);
+                  }}
+                  className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" /> Convert to Tax Invoice
+                </button>
+              )}
+              {inv.status !== "CANCELLED" &&
+                ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActionMenu(null);
+                        setReturnInv(inv);
+                      }}
+                      className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-amber-700 hover:bg-amber-50 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" /> Sales Return / Credit Note
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActionMenu(null);
+                        handleCancel(inv);
+                      }}
+                      className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <XCircle className="h-3.5 w-3.5" /> Cancel Invoice
+                    </button>
+                  </>
+                )}
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 }

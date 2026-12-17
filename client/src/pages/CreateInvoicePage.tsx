@@ -53,7 +53,6 @@ export function CreateInvoicePage() {
   const [chargeMode, setChargeMode] = useState<"RS" | "PCT">("PCT");
   const [chargeValue, setChargeValue] = useState<number>(0);
 
-  const [paidAmount, setPaidAmount] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -98,9 +97,6 @@ export function CreateInvoicePage() {
       setCustomInvoiceNumber(sourceInvoice.invoiceNumber || "");
       setInvoiceDate(
         sourceInvoice.invoiceDate ? String(sourceInvoice.invoiceDate).slice(0, 10) : ""
-      );
-      setPaidAmount(
-        sourceInvoice.paidAmount !== undefined ? String(sourceInvoice.paidAmount) : ""
       );
     }
     setDueDate(sourceInvoice.dueDate ? String(sourceInvoice.dueDate).slice(0, 10) : "");
@@ -213,12 +209,7 @@ export function CreateInvoicePage() {
     setError("");
     setSubmitting(true);
     try {
-      const rawPaid = isHeld
-        ? 0
-        : paidAmount !== ""
-          ? Number(paidAmount)
-          : summary.grandTotal;
-      const paid = Number.isFinite(rawPaid) ? Math.max(0, rawPaid) : 0;
+      const paid = isHeld ? 0 : isEditing ? Math.max(0, Number(editInvoice.paidAmount || 0)) : 0;
 
       const resolvedCustomerName = (customerName || selectedCust?.name || "").trim();
       if (!resolvedCustomerName) {
@@ -279,7 +270,6 @@ export function CreateInvoicePage() {
       });
 
       setRows([createEmptyProductRow()]);
-      setPaidAmount("");
       setChargeValue(0);
       setCustomInvoiceNumber("");
       setInvoiceDate("");
@@ -557,18 +547,6 @@ export function CreateInvoicePage() {
           <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
             <span>Grand Total</span>
             <span>{formatINR(summary.grandTotal)}</span>
-          </div>
-
-          <div className="pt-2 border-t border-slate-200">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Paid Amount (₹)
-            </label>
-            <Input
-              type="number"
-              placeholder={String(summary.grandTotal)}
-              value={paidAmount}
-              onChange={(e) => setPaidAmount(e.target.value)}
-            />
           </div>
 
           {error && (

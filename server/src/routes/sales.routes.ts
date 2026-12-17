@@ -320,7 +320,7 @@ router.post(
           ? "PAID"
           : paidAmount > 0
             ? "PARTIAL"
-            : "ISSUED";
+            : "UNPAID";
 
     const prefix = body.isHeld ? "HOLD" : prefixForType(shop, body.invoiceType);
     const cleaned = cleanPrefix(prefix);
@@ -508,7 +508,7 @@ router.post(
         ? Math.min(paidAmount || existing.totalAmount, existing.totalAmount)
         : Math.min(paidAmount || 0, existing.totalAmount);
     const balance = round2(existing.totalAmount - actualPaid);
-    const status = balance <= 0 ? "PAID" : actualPaid > 0 ? "PARTIAL" : "ISSUED";
+    const status = balance <= 0 ? "PAID" : actualPaid > 0 ? "PARTIAL" : "UNPAID";
 
     const updated = await prisma.$transaction(async (tx) => {
       const invoiceNumber = await nextDocumentNumber(tx, shop.invoicePrefix, orgId);
@@ -706,7 +706,7 @@ router.put(
           ? "PAID"
           : paidAmount > 0
             ? "PARTIAL"
-            : "ISSUED";
+            : "UNPAID";
 
     const cleanedPrefix = cleanPrefix(prefixForType(shop, body.invoiceType));
     let nextNo = existing.invoiceNumber;

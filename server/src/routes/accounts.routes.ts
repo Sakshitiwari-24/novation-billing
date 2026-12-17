@@ -69,7 +69,7 @@ router.get("/unpaid-bills", requireAuth, async (req, res) => {
     where: {
       organizationId: req.user!.organizationId,
       customerId: String(partyId),
-      status: { in: ["ISSUED", "PARTIAL"] },
+      status: { in: ["UNPAID", "ISSUED", "PARTIAL"] },
       balanceAmount: { gt: 0 },
     },
     orderBy: { invoiceDate: "desc" },
@@ -242,7 +242,7 @@ router.post(
           const unpaid = await tx.invoice.findMany({
             where: {
               customerId: body.customerId,
-              status: { in: ["ISSUED", "PARTIAL"] },
+              status: { in: ["UNPAID", "ISSUED", "PARTIAL"] },
               balanceAmount: { gt: 0 },
             },
             orderBy: { invoiceDate: "asc" },
@@ -391,7 +391,7 @@ router.put(
                 data: {
                   paidAmount: newPaid,
                   balanceAmount: newBal,
-                  status: newPaid <= 0 ? "ISSUED" : newBal <= 0 ? "PAID" : "PARTIAL",
+                  status: newPaid <= 0 ? "UNPAID" : newBal <= 0 ? "PAID" : "PARTIAL",
                 },
               });
             }
