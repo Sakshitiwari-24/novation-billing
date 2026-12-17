@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Plus, BookOpen, Search, Edit2, Users, Truck, Trash2, Upload, Download } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, readApiCache } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
 import { exportPartiesToExcel } from "@/lib/partyExcel";
 import { Button, Input, Badge, Dialog, DataTable } from "@/components/ui";
@@ -12,9 +12,9 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
   const [section, setSection] = useState<"CUSTOMERS" | "VENDORS">(defaultSection);
   const [custSubTab, setCustSubTab] = useState<"LIST" | "AGING">("LIST");
 
-  const [customers, setCustomers] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>(() => readApiCache<{ customers: any[] }>("/customers?search=")?.customers || []);
   const [aging, setAging] = useState<any[]>([]);
-  const [vendors, setVendors] = useState<any[]>([]);
+  const [vendors, setVendors] = useState<any[]>(() => readApiCache<{ vendors: any[] }>("/vendors?search=")?.vendors || []);
   const [search, setSearch] = useState("");
 
   const [modalOpen, setModalOpen] = useState(false);

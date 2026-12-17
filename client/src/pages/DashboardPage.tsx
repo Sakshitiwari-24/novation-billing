@@ -24,7 +24,7 @@ import {
   Pie,
   Cell,
 } from "recharts";
-import { api } from "@/lib/api";
+import { api, readApiCache } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
 import { Card, Badge, Button } from "@/components/ui";
@@ -33,8 +33,9 @@ const COLORS = ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"
 
 export function DashboardPage() {
   const { shop } = useAuth();
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const cached = readApiCache("/reports/dashboard");
+  const [data, setData] = useState<any>(cached);
+  const [loading, setLoading] = useState(!cached);
 
   useEffect(() => {
     api("/reports/dashboard")

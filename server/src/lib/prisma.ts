@@ -21,7 +21,12 @@ if (
   process.env.DATABASE_URL = `file:${tmpDbPath}`;
 }
 
-export const prisma = new PrismaClient();
+const globalForPrisma = globalThis as unknown as { __prisma?: PrismaClient };
+
+export const prisma = globalForPrisma.__prisma ?? new PrismaClient();
+if (!globalForPrisma.__prisma) {
+  globalForPrisma.__prisma = prisma;
+}
 
 // Enable SQLite WAL mode & busy timeout for safe concurrent reads/writes
 if (process.env.DATABASE_URL?.startsWith("file:")) {

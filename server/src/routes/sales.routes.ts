@@ -120,7 +120,8 @@ router.get("/", requireAuth, async (req, res) => {
   }
 
   const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(5000, Math.max(1, Number(req.query.limit || 100)));
+  const limit = Math.min(5000, Math.max(1, Number(req.query.limit || 50)));
+  const forExport = req.query.forExport === "1";
 
   const [invoices, total] = await Promise.all([
     prisma.invoice.findMany({
@@ -128,20 +129,22 @@ router.get("/", requireAuth, async (req, res) => {
       include: {
         customer: true,
         createdBy: { select: { id: true, name: true } },
-        payments: { select: { mode: true } },
-        items: {
-          include: {
-            item: {
-              select: {
-                barcode: true,
-                sku: true,
-                purchasePrice: true,
-                category: { select: { name: true } },
-                brand: { select: { name: true } },
+        ...(forExport ? { payments: { select: { mode: true } } } : {}),
+        items: forExport
+          ? {
+              include: {
+                item: {
+                  select: {
+                    barcode: true,
+                    sku: true,
+                    purchasePrice: true,
+                    category: { select: { name: true } },
+                    brand: { select: { name: true } },
+                  },
+                },
               },
-            },
-          },
-        },
+            }
+          : true,
       },
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * limit,

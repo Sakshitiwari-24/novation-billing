@@ -61,15 +61,29 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function readJsonStorage<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [shop, setShop] = useState<ShopProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const hasToken = Boolean(getAccessToken());
+  const cachedUser = hasToken ? readJsonStorage<AuthUser>("nb_user_cache") : null;
+  const cachedShop = hasToken ? readJsonStorage<ShopProfile>("nb_shop_cache") : null;
+
+  const [user, setUser] = useState<AuthUser | null>(cachedUser);
+  const [shop, setShop] = useState<ShopProfile | null>(cachedShop);
+  const [loading, setLoading] = useState(hasToken && !cachedUser);
 
   const refreshShop = async () => {
     try {
       const data = await api<{ shop: ShopProfile }>("/admin/shop");
       setShop(data.shop);
+      localStorage.setItem("nb_shop_cache", JSON.stringify(data.shop));
     } catch {
       // ignore if not logged in
     }
@@ -79,11 +93,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const init = async () => {
       if (getAccessToken()) {
         try {
-          const me = await api<{ user: AuthUser }>("/auth/me");
+          const [me] = await Promise.all([
+            api<{ user: AuthUser }>("/auth/me"),
+            refreshShop(),
+          ]);
           setUser(me.user);
-          await refreshShop();
+          localStorage.setItem("nb_user_cache", JSON.stringify(me.user));
         } catch {
           clearTokens();
+          setUser(null);
+          setShop(null);
         }
       }
       setLoading(false);
@@ -102,7 +121,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     setTokens(data.accessToken, data.refreshToken);
     setUser(data.user);
-    await refreshShop();
+    localStorage.setItem("nb_user_cache", JSON.stringify(data.user));
+    refreshShop();
   };
 
   const registerFirm = async (payload: Record<string, string>) => {
@@ -118,6 +138,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setTokens(data.accessToken, data.refreshToken);
     setUser(data.user);
     setShop(data.shop);
+    localStorage.setItem("nb_user_cache", JSON.stringify(data.user));
+    localStorage.setItem("nb_shop_cache", JSON.stringify(data.shop));
   };
 
   const logout = async () => {

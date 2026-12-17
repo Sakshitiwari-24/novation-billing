@@ -15,7 +15,7 @@ import {
   MoreVertical,
   ArrowDownLeft,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, readApiCache } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
 import { exportSalesInvoiceReportExcel } from "@/lib/invoiceReportExcel";
@@ -33,7 +33,7 @@ export function InvoicesPage() {
   const { shop } = useAuth();
   const navigate = useNavigate();
   const [tab, setTab] = useState<"ALL" | "OUTSTANDING">("ALL");
-  const [invoices, setInvoices] = useState<any[]>([]);
+  const [invoices, setInvoices] = useState<any[]>(() => readApiCache<{ invoices: any[] }>("/sales?")?.invoices || []);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [printInv, setPrintInv] = useState<PrintableInvoice | null>(null);
@@ -69,7 +69,7 @@ export function InvoicesPage() {
       } else if (exportScope === "FILTERED") {
         sourceRecords = tab === "OUTSTANDING" ? outstandingInvoices : invoices;
       } else {
-        const params = new URLSearchParams({ limit: "5000" });
+        const params = new URLSearchParams({ limit: "5000", forExport: "1" });
         if (exportFrom) params.set("from", exportFrom);
         if (exportTo) params.set("to", exportTo);
         if (exportDocType) params.set("invoiceType", exportDocType);

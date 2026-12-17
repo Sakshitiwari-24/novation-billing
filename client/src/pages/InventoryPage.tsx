@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Search, SlidersHorizontal, Barcode, Edit2, AlertTriangle, ImagePlus, Trash2, Upload, Download } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, readApiCache } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatINR } from "@/lib/format";
 import { compressImageFile } from "@/lib/imageUpload";
@@ -18,9 +18,9 @@ export function InventoryPage() {
     user?.role || ""
   );
   const [tab, setTab] = useState<"ALL" | "LOW" | "DEAD" | "VALUATION">("ALL");
-  const [items, setItems] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [brands, setBrands] = useState<any[]>([]);
+  const [items, setItems] = useState<any[]>(() => readApiCache<{ items: any[] }>("/inventory/items?search=")?.items || []);
+  const [categories, setCategories] = useState<any[]>(() => readApiCache<{ categories: any[] }>("/inventory/categories")?.categories || []);
+  const [brands, setBrands] = useState<any[]>(() => readApiCache<{ brands: any[] }>("/inventory/brands")?.brands || []);
   const [valuation, setValuation] = useState<{
     totalPurchaseValue: number;
     totalSellingValue: number;
