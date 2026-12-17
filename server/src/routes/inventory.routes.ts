@@ -209,53 +209,101 @@ router.post(
 );
 
 const importRowSchema = z.object({
-  name: z.string().min(1),
-  sku: z.string().optional().default(""),
-  barcode: z.string().optional().nullable(),
-  categoryName: z.string().optional().default(""),
-  brandName: z.string().optional().default(""),
-  hsnCode: z.string().optional().default(""),
-  baseUnit: z.string().optional().default("pcs"),
-  gstRate: z.number().min(0).max(28).default(18),
+  rowNumber: z.number().int().positive().optional(),
+  name: z.string().trim().min(2),
+  unit: z.string().trim().min(1),
+  sellPrice: z.number().min(0),
+  category: z.string().trim().optional().default(""),
+  brand: z.string().trim().optional().default(""),
+  productCode: z.string().trim().optional().default(""),
+  stock: z.number().min(0).default(0),
+  openingStockDate: z.string().optional().nullable(),
   purchasePrice: z.number().min(0).default(0),
-  sellingPrice: z.number().min(0).default(0),
-  wholesalePrice: z.number().min(0).default(0),
+  hsn: z.string().trim().optional().default(""),
   mrp: z.number().min(0).default(0),
-  minStock: z.number().min(0).default(5),
-  currentStock: z.number().min(0).default(0),
-  rackLocation: z.string().optional().default(""),
+  gst: z.number().min(0).max(28).default(18),
+  weight: z.number().min(0).optional().nullable(),
+  sellPriceWithTax: z.boolean().default(false),
+  purchasePriceWithTax: z.boolean().default(false),
+  multiplier: z.number().positive().optional().nullable(),
+  secUnit: z.string().trim().optional().default(""),
+  erpId: z.string().trim().optional().default(""),
 });
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
 
 router.post(
   "/items/import",
   requireAuth,
   requireRoles("ADMIN", "MANAGER", "INVENTORY_MANAGER"),
-  validateBody(z.object({ items: z.array(importRowSchema).min(1).max(1000) })),
+  validateBody(
+    z.object({
+      fileName: z.string().optional().default("import.xlsx"),
+      items: z.array(importRowSchema).min(1).max(1000),
+    })
+  ),
   async (req, res) => {
     const orgId = req.user!.organizationId;
+    const fileName = String(req.body.fileName || "import.xlsx");
     const rows = req.body.items as z.infer<typeof importRowSchema>[];
 
-    const createdItems = await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const catCache = new Map<string, string>();
       const brandCache = new Map<string, string>();
+      const existingBarcodes = new Set<string>();
+      const existingSkus = new Set<string>();
 
-      const existingCats = await tx.category.findMany({ where: { organizationId: orgId } });
+      const [existingCats, existingBrands, existingItems] = await Promise.all([
+        tx.category.findMany({ where: { organizationId: orgId } }),
+        tx.brand.findMany({ where: { organizationId: orgId } }),
+        tx.item.findMany({
+          where: { organizationId: orgId },
+          select: { barcode: true, sku: true },
+        }),
+      ]);
+
       for (const c of existingCats) catCache.set(c.name.trim().toLowerCase(), c.id);
-
-      const existingBrands = await tx.brand.findMany({ where: { organizationId: orgId } });
       for (const b of existingBrands) brandCache.set(b.name.trim().toLowerCase(), b.id);
+      for (const it of existingItems) {
+        if (it.barcode) existingBarcodes.add(it.barcode.trim().toLowerCase());
+        if (it.sku) existingSkus.add(it.sku.trim().toLowerCase());
+      }
 
-      const results = [];
+      const imported: any[] = [];
+      const failed: { rowNumber?: number; name: string; reason: string }[] = [];
+
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
+        const barcodeVal = r.productCode || null;
+        if (barcodeVal && existingBarcodes.has(barcodeVal.toLowerCase())) {
+          failed.push({
+            rowNumber: r.rowNumber,
+            name: r.name,
+            reason: `Duplicate Product Code "${barcodeVal}" already exists in inventory`,
+          });
+          continue;
+        }
+
+        const requestedSku = r.erpId || "";
+        if (requestedSku && existingSkus.has(requestedSku.toLowerCase())) {
+          failed.push({
+            rowNumber: r.rowNumber,
+            name: r.name,
+            reason: `Duplicate Erp ID / SKU "${requestedSku}" already exists in inventory`,
+          });
+          continue;
+        }
+
         let categoryId: string | null = null;
-        if (r.categoryName.trim()) {
-          const key = r.categoryName.trim().toLowerCase();
+        if (r.category) {
+          const key = r.category.toLowerCase();
           if (catCache.has(key)) {
             categoryId = catCache.get(key)!;
           } else {
             const cat = await tx.category.create({
-              data: { organizationId: orgId, name: r.categoryName.trim() },
+              data: { organizationId: orgId, name: r.category },
             });
             catCache.set(key, cat.id);
             categoryId = cat.id;
@@ -263,13 +311,13 @@ router.post(
         }
 
         let brandId: string | null = null;
-        if (r.brandName.trim()) {
-          const key = r.brandName.trim().toLowerCase();
+        if (r.brand) {
+          const key = r.brand.toLowerCase();
           if (brandCache.has(key)) {
             brandId = brandCache.get(key)!;
           } else {
             const br = await tx.brand.create({
-              data: { organizationId: orgId, name: r.brandName.trim() },
+              data: { organizationId: orgId, name: r.brand },
             });
             brandCache.set(key, br.id);
             brandId = br.id;
@@ -277,32 +325,53 @@ router.post(
         }
 
         const sku =
-          r.sku && r.sku.trim()
-            ? r.sku.trim()
-            : `ITM-${Date.now().toString().slice(-6)}-${i}-${Math.floor(100 + Math.random() * 900)}`;
+          requestedSku ||
+          `ITM-${Date.now().toString().slice(-6)}-${i}-${Math.floor(100 + Math.random() * 900)}`;
+
+        const sellingPrice =
+          r.sellPriceWithTax && r.gst > 0
+            ? round2(r.sellPrice / (1 + r.gst / 100))
+            : round2(r.sellPrice);
+
+        const purchasePrice =
+          r.purchasePriceWithTax && r.gst > 0
+            ? round2(r.purchasePrice / (1 + r.gst / 100))
+            : round2(r.purchasePrice);
 
         const created = await tx.item.create({
           data: {
             organizationId: orgId,
-            name: r.name.trim(),
+            name: r.name,
             sku,
-            barcode: r.barcode?.trim() || null,
+            barcode: barcodeVal,
             categoryId,
             brandId,
-            hsnCode: r.hsnCode.trim(),
-            baseUnit: r.baseUnit.trim() || "pcs",
-            gstRate: r.gstRate,
-            purchasePrice: r.purchasePrice,
-            sellingPrice: r.sellingPrice,
-            wholesalePrice: r.wholesalePrice,
-            mrp: r.mrp,
-            minStock: r.minStock,
-            currentStock: r.currentStock,
-            rackLocation: r.rackLocation.trim(),
+            hsnCode: r.hsn,
+            baseUnit: r.unit,
+            gstRate: r.gst,
+            purchasePrice,
+            sellingPrice,
+            mrp: round2(r.mrp),
+            currentStock: r.stock,
+            units:
+              r.secUnit && r.multiplier && r.multiplier > 0
+                ? {
+                    create: [
+                      {
+                        unitName: r.secUnit,
+                        conversionFactor: r.multiplier,
+                      },
+                    ],
+                  }
+                : undefined,
           },
         });
 
+        if (barcodeVal) existingBarcodes.add(barcodeVal.toLowerCase());
+        existingSkus.add(sku.toLowerCase());
+
         if (created.currentStock > 0) {
+          const parsedDate = r.openingStockDate ? new Date(r.openingStockDate) : null;
           await tx.stockMovement.create({
             data: {
               organizationId: orgId,
@@ -310,29 +379,40 @@ router.post(
               type: "OPENING",
               quantity: created.currentStock,
               unitName: created.baseUnit,
-              reason: "Bulk Import Opening Stock",
+              reason: "Bulk Excel Import Opening Stock",
               costPrice: created.purchasePrice,
               createdById: req.user!.id,
+              ...(parsedDate && !isNaN(parsedDate.getTime()) ? { createdAt: parsedDate } : {}),
             },
           });
         }
-        results.push(created);
+        imported.push(created);
       }
 
-      return results;
+      return { imported, failed };
     });
 
     await logAudit({
       organizationId: orgId,
       userId: req.user!.id,
       userName: req.user!.name,
-      action: "CREATE",
+      action: "IMPORT",
       entity: "ITEM",
       correlationId: req.correlationId,
-      details: { importedCount: createdItems.length },
+      details: {
+        fileName,
+        totalSubmitted: rows.length,
+        importedCount: result.imported.length,
+        failedCount: result.failed.length,
+      },
     });
 
-    res.status(201).json({ importedCount: createdItems.length, items: createdItems });
+    res.status(201).json({
+      importedCount: result.imported.length,
+      failedCount: result.failed.length,
+      failedRecords: result.failed,
+      items: result.imported,
+    });
   }
 );
 

@@ -14,6 +14,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dejavu-fonts-ttf": "^2.37.3",
+    "exceljs": "^4.4.0",
     "framer-motion": "^12.4.7",
     "jsbarcode": "^3.11.6",
     "jspdf": "^4.2.1",
