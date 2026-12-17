@@ -164,7 +164,7 @@ export function ImportPartiesModal({
               </div>
               <Button type="button" variant="outline" onClick={handleDownloadSample} disabled={downloadingSample}>
                 {downloadingSample ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4 text-indigo-600" />}
-                Download Sample
+                Download Sample Excel
               </Button>
             </div>
 

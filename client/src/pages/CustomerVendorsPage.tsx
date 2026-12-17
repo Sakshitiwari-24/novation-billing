@@ -19,7 +19,9 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
 
   const [modalOpen, setModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editing, setEditing] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
@@ -55,8 +57,20 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
   };
 
   useEffect(() => {
+    setSelectedIds([]);
     load();
   }, [section, custSubTab]);
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const activeList = section === "CUSTOMERS" ? customers : vendors;
+  const allSelected = activeList.length > 0 && activeList.every((r) => selectedIds.includes(r.id));
+  const toggleSelectAll = () => {
+    if (allSelected) setSelectedIds([]);
+    else setSelectedIds(activeList.map((r) => r.id));
+  };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -96,6 +110,27 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
   };
 
   const customerColumns: ColumnDef<any>[] = [
+    {
+      id: "select",
+      header: () => (
+        <input
+          type="checkbox"
+          checked={allSelected}
+          onChange={toggleSelectAll}
+          aria-label="Select all customers"
+          className="h-3.5 w-3.5 rounded border-slate-300"
+        />
+      ),
+      cell: ({ row }) => (
+        <input
+          type="checkbox"
+          checked={selectedIds.includes(row.original.id)}
+          onChange={() => toggleSelected(row.original.id)}
+          aria-label={`Select ${row.original.name}`}
+          className="h-3.5 w-3.5 rounded border-slate-300"
+        />
+      ),
+    },
     {
       accessorKey: "name",
       header: "Company / Customer",
@@ -213,6 +248,27 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
 
   const vendorColumns: ColumnDef<any>[] = [
     {
+      id: "select",
+      header: () => (
+        <input
+          type="checkbox"
+          checked={allSelected}
+          onChange={toggleSelectAll}
+          aria-label="Select all vendors"
+          className="h-3.5 w-3.5 rounded border-slate-300"
+        />
+      ),
+      cell: ({ row }) => (
+        <input
+          type="checkbox"
+          checked={selectedIds.includes(row.original.id)}
+          onChange={() => toggleSelected(row.original.id)}
+          aria-label={`Select ${row.original.name}`}
+          className="h-3.5 w-3.5 rounded border-slate-300"
+        />
+      ),
+    },
+    {
       accessorKey: "name",
       header: "Company / Vendor",
       cell: ({ row }) => (
@@ -296,16 +352,22 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
     },
   ];
 
-  const handleExportParties = async () => {
+  const handleExportParties = async (scope: "ALL" | "FILTERED" | "SELECTED") => {
     setExporting(true);
     try {
-      if (section === "CUSTOMERS") {
+      if (scope === "SELECTED") {
+        const chosen = activeList.filter((r) => selectedIds.includes(r.id));
+        await exportPartiesToExcel(section === "CUSTOMERS" ? "CUSTOMER" : "VENDOR", chosen);
+      } else if (scope === "FILTERED") {
+        await exportPartiesToExcel(section === "CUSTOMERS" ? "CUSTOMER" : "VENDOR", activeList);
+      } else if (section === "CUSTOMERS") {
         const res = await api<{ customers: any[] }>("/customers");
         await exportPartiesToExcel("CUSTOMER", res.customers || customers);
       } else {
         const res = await api<{ vendors: any[] }>("/vendors");
         await exportPartiesToExcel("VENDOR", res.vendors || vendors);
       }
+      setExportModalOpen(false);
     } catch (err: any) {
       alert(err?.message || "Failed to export records.");
     } finally {
@@ -355,9 +417,9 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
             <Upload className="h-3.5 w-3.5 text-indigo-600" />{" "}
             {section === "CUSTOMERS" ? "Import Customers" : "Import Vendors"}
           </Button>
-          <Button type="button" variant="outline" onClick={handleExportParties} disabled={exporting}>
+          <Button type="button" variant="outline" onClick={() => setExportModalOpen(true)}>
             <Download className="h-3.5 w-3.5 text-emerald-600" />{" "}
-            {exporting ? "Exporting..." : "Export"}
+            {section === "CUSTOMERS" ? "Export Customers" : "Export Vendors"}
           </Button>
           <Button
             onClick={() => {
@@ -510,6 +572,55 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
         existingRecords={section === "CUSTOMERS" ? customers : vendors}
         onImported={load}
       />
+
+      <Dialog
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        title={section === "CUSTOMERS" ? "Export Customers" : "Export Vendors"}
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-slate-600">
+            Choose which records to export to Excel (<code>.xlsx</code>):
+          </p>
+          <div className="space-y-2">
+            <Button
+              type="button"
+              className="w-full justify-between"
+              variant="outline"
+              disabled={exporting}
+              onClick={() => handleExportParties("ALL")}
+            >
+              <span>Export All {section === "CUSTOMERS" ? "Customers" : "Vendors"}</span>
+              <Download className="h-4 w-4 text-emerald-600" />
+            </Button>
+            <Button
+              type="button"
+              className="w-full justify-between"
+              variant="outline"
+              disabled={exporting || activeList.length === 0}
+              onClick={() => handleExportParties("FILTERED")}
+            >
+              <span>Export Filtered Records ({activeList.length})</span>
+              <Download className="h-4 w-4 text-indigo-600" />
+            </Button>
+            <Button
+              type="button"
+              className="w-full justify-between"
+              variant="outline"
+              disabled={exporting || selectedIds.length === 0}
+              onClick={() => handleExportParties("SELECTED")}
+            >
+              <span>Export Selected Records ({selectedIds.length})</span>
+              <Download className="h-4 w-4 text-amber-600" />
+            </Button>
+          </div>
+          <div className="flex justify-end border-t border-slate-200 pt-3">
+            <Button type="button" variant="outline" onClick={() => setExportModalOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

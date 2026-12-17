@@ -120,7 +120,7 @@ router.get("/", requireAuth, async (req, res) => {
   }
 
   const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100)));
+  const limit = Math.min(5000, Math.max(1, Number(req.query.limit || 100)));
 
   const [invoices, total] = await Promise.all([
     prisma.invoice.findMany({
@@ -151,6 +151,19 @@ router.get("/", requireAuth, async (req, res) => {
   ]);
 
   res.json({ invoices, pagination: { page, limit, total } });
+});
+
+router.post("/export-log", requireAuth, async (req, res) => {
+  await logAudit({
+    organizationId: req.user!.organizationId,
+    userId: req.user!.id,
+    userName: req.user!.name,
+    action: "EXPORT",
+    entity: "INVOICE",
+    correlationId: req.correlationId,
+    details: req.body || {},
+  });
+  res.json({ ok: true });
 });
 
 router.get("/next-number", requireAuth, async (req, res) => {

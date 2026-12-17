@@ -3,42 +3,55 @@ import { sanitizeSpreadsheetCell } from "./export";
 
 const INR_FMT = '"₹"#,##0.00';
 
+export interface InvoiceReportExportOptions {
+  companyName?: string;
+  periodLabel?: string;
+  includeHeld?: boolean;
+}
+
 export async function exportSalesInvoiceReportExcel(
   invoices: any[],
-  options: { companyName?: string; periodLabel?: string } = {}
+  options: InvoiceReportExportOptions = {}
 ) {
   const wb = new ExcelJS.Workbook();
   wb.creator = options.companyName || "NovationBilling";
   wb.created = new Date();
 
-  const filtered = invoices.filter((inv) => inv.status !== "HELD");
+  const filtered = options.includeHeld
+    ? invoices
+    : invoices.filter((inv) => inv.status !== "HELD");
+
   const invoiceNoById = new Map<string, string>();
   for (const inv of invoices) {
     if (inv.id && inv.invoiceNumber) invoiceNoById.set(inv.id, inv.invoiceNumber);
   }
 
-  // ==================== SHEET 1: INVOICES (30 columns) ====================
+  const generatedDate = new Date().toISOString().slice(0, 10);
+
+  // ==================== SHEET 1: INVOICES (32 columns) ====================
   const s1 = wb.addWorksheet("Invoices");
-  s1.addRow([`Company: ${options.companyName || "NovationBilling"}`]);
+  s1.addRow([options.companyName || "NovationBilling"]);
+  s1.addRow(["Sales & Returns Invoice Report"]);
   s1.addRow([
-    `Generated: ${new Date().toISOString().slice(0, 10)}`,
+    `Generated: ${generatedDate}`,
     `Period: ${options.periodLabel || "All Available Records"}`,
   ]);
   s1.addRow([]);
 
   const s1Headers = [
-    "Invoice Number",
     "Invoice Date",
     "Due Date",
+    "Document Number",
+    "Reference Number",
+    "Document Type",
+    "Document Status",
     "Customer Name",
     "Customer Mobile",
     "Customer Email",
     "Customer GSTIN",
     "Billing Address",
+    "Shipping Address",
     "Place of Supply",
-    "Document Type",
-    "Document Status",
-    "Reference Invoice Number",
     "Total Items",
     "Total Quantity",
     "Subtotal",
@@ -56,11 +69,12 @@ export async function exportSalesInvoiceReportExcel(
     "Payment Status",
     "Payment Mode",
     "Created By",
+    "Terms and Conditions",
     "Notes",
   ];
   const s1Widths = [
-    18, 13, 13, 24, 15, 22, 18, 28, 20, 16, 15, 20, 12, 14, 14, 14, 15, 13, 13, 13, 11, 16, 12,
-    15, 15, 16, 15, 15, 18, 24,
+    13, 13, 18, 18, 16, 15, 24, 15, 22, 18, 28, 28, 20, 12, 14, 14, 14, 15, 13, 13, 13, 11, 16,
+    12, 15, 15, 16, 15, 15, 18, 26, 24,
   ];
   s1Widths.forEach((w, i) => {
     s1.getColumn(i + 1).width = w;
@@ -73,10 +87,10 @@ export async function exportSalesInvoiceReportExcel(
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
     cell.alignment = { vertical: "middle", horizontal: "left" };
   });
-  s1.views = [{ state: "frozen", ySplit: 4 }];
-  s1.autoFilter = "A4:AD4";
+  s1.views = [{ state: "frozen", ySplit: 5 }];
+  s1.autoFilter = "A5:AF5";
 
-  const moneyColsS1 = new Set([15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+  const moneyColsS1 = new Set([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
 
   for (const inv of filtered) {
     const sign = inv.invoiceType === "CREDIT_NOTE" ? -1 : 1;
@@ -88,20 +102,21 @@ export async function exportSalesInvoiceReportExcel(
     const payModes = [...new Set((inv.payments || []).map((p: any) => p.mode).filter(Boolean))].join(", ");
 
     const row = s1.addRow([
-      sanitizeSpreadsheetCell(inv.invoiceNumber || ""),
       inv.invoiceDate ? new Date(inv.invoiceDate).toISOString().slice(0, 10) : "",
       inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : "",
+      sanitizeSpreadsheetCell(inv.invoiceNumber || ""),
+      sanitizeSpreadsheetCell(refNo),
+      inv.invoiceType || "",
+      inv.status || "",
       sanitizeSpreadsheetCell(inv.customerName || ""),
       sanitizeSpreadsheetCell(inv.customerPhone || inv.customer?.phone || ""),
       sanitizeSpreadsheetCell(inv.customer?.email || ""),
       sanitizeSpreadsheetCell(inv.customerGstin || ""),
       sanitizeSpreadsheetCell(addr),
+      sanitizeSpreadsheetCell(addr),
       sanitizeSpreadsheetCell(
         inv.customerState ? `${inv.customerState} (${inv.customerStateCode || ""})` : ""
       ),
-      inv.invoiceType || "",
-      inv.status || "",
-      sanitizeSpreadsheetCell(refNo),
       (inv.items || []).length,
       totalQty,
       sign * Number(inv.subtotal || 0),
@@ -116,9 +131,16 @@ export async function exportSalesInvoiceReportExcel(
       sign * Number(inv.totalAmount || 0),
       sign * Number(inv.paidAmount || 0),
       sign * Number(inv.balanceAmount || 0),
-      inv.balanceAmount <= 0 ? "Paid" : inv.paidAmount > 0 ? "Partial" : "Unpaid",
+      inv.status === "CANCELLED"
+        ? "Cancelled"
+        : inv.balanceAmount <= 0
+          ? "Paid"
+          : inv.paidAmount > 0
+            ? "Partial"
+            : "Unpaid",
       payModes || "-",
       sanitizeSpreadsheetCell(inv.createdBy?.name || ""),
+      sanitizeSpreadsheetCell(inv.termsDetail || ""),
       sanitizeSpreadsheetCell(inv.notes || ""),
     ]);
     row.eachCell((cell, colNumber) => {
@@ -126,27 +148,30 @@ export async function exportSalesInvoiceReportExcel(
     });
   }
 
-  // ==================== SHEET 2: INVOICE ITEMS (24 columns) ====================
+  // ==================== SHEET 2: INVOICE ITEMS (26 columns) ====================
   const s2 = wb.addWorksheet("Invoice Items");
-  s2.addRow([`Company: ${options.companyName || "NovationBilling"}`]);
+  s2.addRow([options.companyName || "NovationBilling"]);
+  s2.addRow(["Sales & Returns Invoice Items Report"]);
   s2.addRow([
-    `Generated: ${new Date().toISOString().slice(0, 10)}`,
+    `Generated: ${generatedDate}`,
     `Period: ${options.periodLabel || "All Available Records"}`,
   ]);
   s2.addRow([]);
 
   const s2Headers = [
-    "Invoice Number",
     "Invoice Date",
-    "Customer Name",
+    "Document Number",
     "Document Type",
-    "Product Name",
+    "Document Status",
+    "Customer Name",
+    "Product/Service Name",
     "Product Code",
     "Brand",
     "Category",
     "HSN/SAC",
     "Unit",
     "Quantity",
+    "Free Quantity",
     "Rate",
     "Discount Amount",
     "Discount Percentage",
@@ -162,7 +187,8 @@ export async function exportSalesInvoiceReportExcel(
     "Profit",
   ];
   const s2Widths = [
-    18, 13, 24, 16, 26, 16, 16, 18, 12, 10, 11, 13, 14, 14, 12, 15, 13, 13, 13, 12, 13, 14, 13, 13,
+    13, 18, 16, 15, 24, 26, 16, 16, 18, 12, 10, 11, 12, 13, 14, 14, 12, 15, 13, 13, 13, 12, 13,
+    14, 13, 13,
   ];
   s2Widths.forEach((w, i) => {
     s2.getColumn(i + 1).width = w;
@@ -175,10 +201,10 @@ export async function exportSalesInvoiceReportExcel(
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
     cell.alignment = { vertical: "middle", horizontal: "left" };
   });
-  s2.views = [{ state: "frozen", ySplit: 4 }];
-  s2.autoFilter = "A4:X4";
+  s2.views = [{ state: "frozen", ySplit: 5 }];
+  s2.autoFilter = "A5:Z5";
 
-  const moneyColsS2 = new Set([12, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+  const moneyColsS2 = new Set([14, 15, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
 
   for (const inv of filtered) {
     const sign = inv.invoiceType === "CREDIT_NOTE" ? -1 : 1;
@@ -189,14 +215,17 @@ export async function exportSalesInvoiceReportExcel(
       const costPrice = it.item?.purchasePrice ?? null;
       const profit =
         costPrice !== null && costPrice !== undefined
-          ? sign * (Number(it.taxableAmount || 0) - Number(costPrice) * Number(it.quantity || 0) * Number(it.conversionFactor || 1))
+          ? sign *
+            (Number(it.taxableAmount || 0) -
+              Number(costPrice) * Number(it.quantity || 0) * Number(it.conversionFactor || 1))
           : null;
 
       const row = s2.addRow([
-        sanitizeSpreadsheetCell(inv.invoiceNumber || ""),
         invDate,
-        sanitizeSpreadsheetCell(inv.customerName || ""),
+        sanitizeSpreadsheetCell(inv.invoiceNumber || ""),
         inv.invoiceType || "",
+        inv.status || "",
+        sanitizeSpreadsheetCell(inv.customerName || ""),
         sanitizeSpreadsheetCell(it.itemName || ""),
         sanitizeSpreadsheetCell(it.item?.barcode || it.item?.sku || ""),
         sanitizeSpreadsheetCell(it.item?.brand?.name || ""),
@@ -204,6 +233,7 @@ export async function exportSalesInvoiceReportExcel(
         sanitizeSpreadsheetCell(it.hsnCode || ""),
         sanitizeSpreadsheetCell(it.unitName || "pcs"),
         sign * Number(it.quantity || 0),
+        0,
         Number(it.rate || 0),
         sign * Number(it.discountAmount || 0),
         Number(it.discountPercent || 0),
@@ -226,7 +256,6 @@ export async function exportSalesInvoiceReportExcel(
     }
   }
 
-  const dateStr = new Date().toISOString().slice(0, 10);
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -234,7 +263,7 @@ export async function exportSalesInvoiceReportExcel(
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `sales_invoice_report_${dateStr}.xlsx`;
+  a.download = `sales_invoice_report_${generatedDate}.xlsx`;
   a.click();
   URL.revokeObjectURL(url);
 }

@@ -37,16 +37,75 @@ export function InvoicesPage() {
   const [printInv, setPrintInv] = useState<PrintableInvoice | null>(null);
   const [returnInv, setReturnInv] = useState<any | null>(null);
   const [returnReason, setReturnReason] = useState("Customer Return");
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportScope, setExportScope] = useState<"ALL" | "FILTERED" | "SELECTED">("FILTERED");
+  const [exportFrom, setExportFrom] = useState("");
+  const [exportTo, setExportTo] = useState("");
+  const [exportDocType, setExportDocType] = useState("");
+  const [exportStatus, setExportStatus] = useState("");
+  const [includeHeld, setIncludeHeld] = useState(false);
   const [exportingReport, setExportingReport] = useState(false);
+
+  const openExportModal = () => {
+    setExportDocType(typeFilter);
+    setExportScope(selectedInvoiceIds.length > 0 ? "SELECTED" : "FILTERED");
+    setExportModalOpen(true);
+  };
 
   const handleExportReport = async () => {
     setExportingReport(true);
     try {
-      const dataToExport = tab === "OUTSTANDING" ? outstandingInvoices : invoices;
-      await exportSalesInvoiceReportExcel(dataToExport, {
+      let sourceRecords: any[] = [];
+      if (exportScope === "SELECTED") {
+        sourceRecords = invoices.filter((inv) => selectedInvoiceIds.includes(inv.id));
+      } else if (exportScope === "FILTERED") {
+        sourceRecords = tab === "OUTSTANDING" ? outstandingInvoices : invoices;
+      } else {
+        const params = new URLSearchParams({ limit: "5000" });
+        if (exportFrom) params.set("from", exportFrom);
+        if (exportTo) params.set("to", exportTo);
+        if (exportDocType) params.set("invoiceType", exportDocType);
+        if (exportStatus) params.set("status", exportStatus);
+        const res = await api<{ invoices: any[] }>(`/sales?${params.toString()}`);
+        sourceRecords = res.invoices || [];
+      }
+
+      if (exportScope === "FILTERED") {
+        sourceRecords = sourceRecords.filter((inv) => {
+          if (exportDocType && inv.invoiceType !== exportDocType) return false;
+          if (exportStatus && inv.status !== exportStatus) return false;
+          if (exportFrom && new Date(inv.invoiceDate) < new Date(exportFrom)) return false;
+          if (exportTo && new Date(inv.invoiceDate) > new Date(`${exportTo}T23:59:59.999Z`)) return false;
+          return true;
+        });
+      }
+
+      const periodLabel =
+        exportFrom || exportTo
+          ? `${exportFrom || "Start"} to ${exportTo || "Present"}`
+          : exportDocType
+            ? `Type: ${exportDocType}`
+            : "All Available Records";
+
+      await exportSalesInvoiceReportExcel(sourceRecords, {
         companyName: shop?.name || "NovationBilling",
-        periodLabel: typeFilter ? `Filtered: ${typeFilter}` : "All Available Records",
+        periodLabel,
+        includeHeld,
       });
+      await api("/sales/export-log", {
+        method: "POST",
+        body: JSON.stringify({
+          scope: exportScope,
+          count: sourceRecords.length,
+          dateFrom: exportFrom || null,
+          dateTo: exportTo || null,
+          invoiceType: exportDocType || null,
+          status: exportStatus || null,
+          includeHeld,
+        }),
+      }).catch(() => {});
+      setExportModalOpen(false);
     } catch (err: any) {
       alert(err?.message || "Failed to export sales invoice report.");
     } finally {
@@ -212,7 +271,42 @@ export function InvoicesPage() {
     return buildWhatsAppUrl(inv.customerPhone || inv.customer?.phone, msg);
   };
 
+  const toggleSelectInvoice = (id: string) => {
+    setSelectedInvoiceIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const visibleInvoices = tab === "OUTSTANDING" ? outstandingInvoices : invoices;
+  const allInvoicesSelected =
+    visibleInvoices.length > 0 && visibleInvoices.every((i) => selectedInvoiceIds.includes(i.id));
+  const toggleSelectAllInvoices = () => {
+    if (allInvoicesSelected) setSelectedInvoiceIds([]);
+    else setSelectedInvoiceIds(visibleInvoices.map((i) => i.id));
+  };
+
   const baseColumns: ColumnDef<any>[] = [
+    {
+      id: "select",
+      header: () => (
+        <input
+          type="checkbox"
+          checked={allInvoicesSelected}
+          onChange={toggleSelectAllInvoices}
+          aria-label="Select all invoices"
+          className="h-3.5 w-3.5 rounded border-slate-300"
+        />
+      ),
+      cell: ({ row }) => (
+        <input
+          type="checkbox"
+          checked={selectedInvoiceIds.includes(row.original.id)}
+          onChange={() => toggleSelectInvoice(row.original.id)}
+          aria-label={`Select ${row.original.invoiceNumber}`}
+          className="h-3.5 w-3.5 rounded border-slate-300"
+        />
+      ),
+    },
     {
       accessorKey: "invoiceNumber",
       header: "Invoice #",
@@ -440,9 +534,8 @@ export function InvoicesPage() {
           <Button variant="outline" onClick={load}>
             Filter
           </Button>
-          <Button variant="outline" onClick={handleExportReport} disabled={exportingReport}>
-            <FileDown className="h-3.5 w-3.5 text-emerald-600" />{" "}
-            {exportingReport ? "Exporting..." : "Export"}
+          <Button variant="outline" onClick={openExportModal}>
+            <FileDown className="h-3.5 w-3.5 text-emerald-600" /> Export
           </Button>
         </div>
       </div>
@@ -620,6 +713,106 @@ export function InvoicesPage() {
             </div>
           </div>
         )}
+      </Dialog>
+
+      <Dialog
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        title="Export Invoices & Returns"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-slate-600">
+            Generate a 2-sheet Excel workbook (<code>Invoices</code> &amp;{" "}
+            <code>Invoice Items</code>) matching your selected scope and filters.
+          </p>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-700">Export Scope</label>
+            <div className="grid grid-cols-3 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={exportScope === "ALL" ? "primary" : "outline"}
+                onClick={() => setExportScope("ALL")}
+              >
+                All Records
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={exportScope === "FILTERED" ? "primary" : "outline"}
+                onClick={() => setExportScope("FILTERED")}
+              >
+                Filtered ({visibleInvoices.length})
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={exportScope === "SELECTED" ? "primary" : "outline"}
+                disabled={selectedInvoiceIds.length === 0}
+                onClick={() => setExportScope("SELECTED")}
+              >
+                Selected ({selectedInvoiceIds.length})
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Start Date</label>
+              <Input type="date" value={exportFrom} onChange={(e) => setExportFrom(e.target.value)} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">End Date</label>
+              <Input type="date" value={exportTo} onChange={(e) => setExportTo(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Document Type</label>
+              <Select value={exportDocType} onChange={(e) => setExportDocType(e.target.value)}>
+                <option value="">All Types</option>
+                <option value="REGULAR">Regular GST Invoice</option>
+                <option value="BILL_OF_SUPPLY">Bill of Supply</option>
+                <option value="CHALLAN">Delivery Challan</option>
+                <option value="QUOTATION">Quotation</option>
+                <option value="PROFORMA">Proforma</option>
+                <option value="CREDIT_NOTE">Credit Note / Return</option>
+              </Select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">Status</label>
+              <Select value={exportStatus} onChange={(e) => setExportStatus(e.target.value)}>
+                <option value="">All Statuses</option>
+                <option value="PAID">Paid</option>
+                <option value="PARTIAL">Partial</option>
+                <option value="ISSUED">Issued / Unpaid</option>
+                <option value="CANCELLED">Cancelled</option>
+              </Select>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includeHeld}
+              onChange={(e) => setIncludeHeld(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-300"
+            />
+            <span>Include held drafts (excluded by default)</span>
+          </label>
+
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+            <Button type="button" variant="outline" onClick={() => setExportModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={handleExportReport} disabled={exportingReport}>
+              <FileDown className="h-4 w-4" />
+              {exportingReport ? "Generating Excel..." : "Export Excel"}
+            </Button>
+          </div>
+        </div>
       </Dialog>
     </div>
   );

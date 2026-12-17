@@ -145,20 +145,33 @@ export async function exportPartiesToExcel(kind: PartyImportKind, records: any[]
   const sheet = wb.addWorksheet(kind === "CUSTOMER" ? "Customers" : "Vendors");
   const exportCols = [
     ...cols.map((c) => ({ header: c.header, key: c.key, width: c.width })),
-    { header: "Current Outstanding", key: "currentBalance", width: 18 },
+    { header: "Current Outstanding Balance", key: "currentBalance", width: 24 },
+    { header: "Account Status", key: "accountStatus", width: 16 },
+    { header: "Created Date", key: "createdDate", width: 15 },
   ];
   sheet.columns = exportCols;
   stylePartyHeaderRow(sheet, cols);
-  const lastHeaderCell = sheet.getRow(1).getCell(20);
-  lastHeaderCell.font = { bold: true, size: 11, color: { argb: "FF1E293B" } };
-  lastHeaderCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-  sheet.autoFilter = "A1:T1";
+  for (let colIdx = 20; colIdx <= 22; colIdx++) {
+    const cell = sheet.getRow(1).getCell(colIdx);
+    cell.font = { bold: true, size: 11, color: { argb: "FF1E293B" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+    cell.alignment = { vertical: "middle", horizontal: "left" };
+    cell.border = {
+      top: { style: "thin", color: { argb: "FFCBD5E1" } },
+      bottom: { style: "medium", color: { argb: "FF94A3B8" } },
+      left: { style: "thin", color: { argb: "FFCBD5E1" } },
+      right: { style: "thin", color: { argb: "FFCBD5E1" } },
+    };
+  }
+  sheet.autoFilter = "A1:V1";
+
+  const INR_FMT = '"₹"#,##0.00';
 
   for (const r of records) {
     const ob = Number(r.openingBalance ?? 0);
     const obType =
       ob < 0 ? "Advance" : kind === "CUSTOMER" ? "Receivable" : "Payable";
-    sheet.addRow({
+    const row = sheet.addRow({
       name: sanitizeSpreadsheetCell(r.name || ""),
       contactPerson: sanitizeSpreadsheetCell(r.contactPerson || ""),
       phone: sanitizeSpreadsheetCell(r.phone || ""),
@@ -179,7 +192,12 @@ export async function exportPartiesToExcel(kind: PartyImportKind, records: any[]
       creditPeriod: "",
       notes: "",
       currentBalance: Number(r.currentBalance ?? 0),
+      accountStatus: r.isActive === false ? "Inactive" : "Active",
+      createdDate: r.createdAt ? new Date(r.createdAt).toISOString().slice(0, 10) : "",
     });
+    row.getCell(15).numFmt = INR_FMT;
+    row.getCell(16).numFmt = INR_FMT;
+    row.getCell(20).numFmt = INR_FMT;
   }
 
   const dateStr = new Date().toISOString().slice(0, 10);
