@@ -1,0 +1,354 @@
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../lib/prisma";
+import { requireAuth, requireRoles } from "../middleware/auth";
+import { validateBody } from "../middleware/validate";
+import { logAudit } from "../lib/audit";
+import { nextDocumentNumber } from "../lib/numbering";
+import { computeTaxLine, round2 } from "../lib/gst";
+import { withRetry } from "../lib/retry";
+
+const router = Router();
+
+const purchaseItemSchema = z.object({
+  itemId: z.string(),
+  variantId: z.string().optional().nullable(),
+  itemName: z.string(),
+  hsnCode: z.string().optional().nullable(),
+  quantity: z.number().positive(),
+  unitName: z.string().default("pcs"),
+  conversionFactor: z.number().positive().default(1),
+  rate: z.number().min(0),
+  discountAmount: z.number().min(0).default(0),
+  gstRate: z.number().min(0).max(28),
+  newSellingPrice: z.number().min(0).optional().nullable(),
+});
+
+const createPurchaseSchema = z.object({
+  purchaseType: z.enum(["PO", "BILL", "GRN", "DEBIT_NOTE"]).default("BILL"),
+  vendorId: z.string(),
+  vendorBillNo: z.string().optional().nullable(),
+  vendorBillDate: z.string().optional().nullable(),
+  paidAmount: z.number().min(0).default(0),
+  paymentMode: z.enum(["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"]).default("BANK_TRANSFER"),
+  notes: z.string().optional().nullable(),
+  dueDate: z.string().optional().nullable(),
+  items: z.array(purchaseItemSchema).min(1),
+});
+
+router.get("/", requireAuth, async (req, res) => {
+  const { purchaseType, vendorId, status } = req.query;
+  const where: Record<string, unknown> = { organizationId: req.user!.organizationId };
+  if (purchaseType) where.purchaseType = String(purchaseType);
+  if (vendorId) where.vendorId = String(vendorId);
+  if (status) where.status = String(status);
+
+  const purchases = await prisma.purchase.findMany({
+    where,
+    include: {
+      vendor: true,
+      items: true,
+      createdBy: { select: { id: true, name: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  res.json({ purchases });
+});
+
+router.post(
+  "/",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER"),
+  validateBody(createPurchaseSchema),
+  async (req, res) => {
+    const body = req.body as z.infer<typeof createPurchaseSchema>;
+    const orgId = req.user!.organizationId;
+    const shop = await prisma.shopProfile.findUniqueOrThrow({ where: { id: orgId } });
+    const vendor = await prisma.vendor.findFirst({
+      where: { id: body.vendorId, organizationId: orgId },
+    });
+    if (!vendor) {
+      res.status(404).json({ error: "Vendor not found in your organization" });
+      return;
+    }
+
+    const itemIds = [...new Set(body.items.map((l) => l.itemId))];
+    const orgItems = await prisma.item.findMany({
+      where: { id: { in: itemIds }, organizationId: orgId },
+      select: { id: true },
+    });
+    if (orgItems.length !== itemIds.length) {
+      res.status(403).json({ error: "One or more items do not belong to your organization" });
+      return;
+    }
+
+    const isInterState = vendor.stateCode !== shop.stateCode;
+    let subtotal = 0;
+    let discountAmount = 0;
+    let taxableAmount = 0;
+    let cgstAmount = 0;
+    let sgstAmount = 0;
+    let igstAmount = 0;
+    let rawTotal = 0;
+
+    const computedItems = body.items.map((line) => {
+      const calc = computeTaxLine({
+        quantity: line.quantity,
+        rate: line.rate,
+        discountAmount: line.discountAmount,
+        gstRate: line.gstRate,
+        isInterState,
+      });
+      subtotal += calc.grossAmount;
+      discountAmount += calc.discountAmount;
+      taxableAmount += calc.taxableAmount;
+      cgstAmount += calc.cgstAmount;
+      sgstAmount += calc.sgstAmount;
+      igstAmount += calc.igstAmount;
+      rawTotal += calc.totalAmount;
+      return {
+        itemId: line.itemId,
+        variantId: line.variantId || null,
+        itemName: line.itemName,
+        hsnCode: line.hsnCode || null,
+        quantity: line.quantity,
+        unitName: line.unitName,
+        conversionFactor: line.conversionFactor,
+        rate: line.rate,
+        discountAmount: calc.discountAmount,
+        taxableAmount: calc.taxableAmount,
+        gstRate: line.gstRate,
+        cgstAmount: calc.cgstAmount,
+        sgstAmount: calc.sgstAmount,
+        igstAmount: calc.igstAmount,
+        totalAmount: calc.totalAmount,
+        newSellingPrice: line.newSellingPrice ?? null,
+      };
+    });
+
+    const totalAmount = Math.round(rawTotal);
+    const roundOff = round2(totalAmount - rawTotal);
+    const isPO = body.purchaseType === "PO";
+    const isDebitNote = body.purchaseType === "DEBIT_NOTE";
+    const paidAmount = isPO ? 0 : Math.min(body.paidAmount || 0, totalAmount);
+    const balanceAmount = isPO ? 0 : round2(totalAmount - paidAmount);
+    const status = isPO
+      ? "ORDERED"
+      : balanceAmount <= 0
+        ? "PAID"
+        : paidAmount > 0
+          ? "PARTIAL"
+          : "RECEIVED";
+
+    const purchase = await withRetry(() =>
+      prisma.$transaction(async (tx) => {
+      const prefix =
+        body.purchaseType === "PO"
+          ? shop.poPrefix
+          : body.purchaseType === "DEBIT_NOTE"
+            ? shop.debitNotePrefix
+            : shop.purchasePrefix;
+      const purchaseNumber = await nextDocumentNumber(tx, prefix, orgId);
+
+      const created = await tx.purchase.create({
+        data: {
+          organizationId: orgId,
+          purchaseNumber,
+          purchaseType: body.purchaseType,
+          status,
+          vendorId: body.vendorId,
+          vendorBillNo: body.vendorBillNo || null,
+          vendorBillDate: body.vendorBillDate ? new Date(body.vendorBillDate) : null,
+          isInterState,
+          subtotal: round2(subtotal),
+          discountAmount: round2(discountAmount),
+          taxableAmount: round2(taxableAmount),
+          cgstAmount: round2(cgstAmount),
+          sgstAmount: round2(sgstAmount),
+          igstAmount: round2(igstAmount),
+          roundOff,
+          totalAmount,
+          paidAmount,
+          balanceAmount,
+          notes: body.notes || null,
+          dueDate: body.dueDate ? new Date(body.dueDate) : null,
+          createdById: req.user!.id,
+          items: { create: computedItems },
+        },
+        include: { items: true, vendor: true },
+      });
+
+      if (!isPO) {
+        for (const line of computedItems) {
+          const baseQty = line.quantity * line.conversionFactor;
+          const stockDelta = isDebitNote ? -baseQty : baseQty;
+          const unitPurchasePrice = round2(line.rate / line.conversionFactor);
+
+          await tx.item.update({
+            where: { id: line.itemId },
+            data: {
+              currentStock: { increment: stockDelta },
+              ...(!isDebitNote
+                ? {
+                    purchasePrice: unitPurchasePrice,
+                    ...(line.newSellingPrice ? { sellingPrice: line.newSellingPrice } : {}),
+                  }
+                : {}),
+            },
+          });
+
+          if (line.variantId) {
+            await tx.itemVariant.update({
+              where: { id: line.variantId },
+              data: { currentStock: { increment: stockDelta } },
+            });
+          }
+
+          await tx.stockMovement.create({
+            data: {
+              itemId: line.itemId,
+              variantId: line.variantId,
+              type: isDebitNote ? "PURCHASE_RETURN" : "PURCHASE",
+              quantity: stockDelta,
+              unitName: line.unitName,
+              referenceType: body.purchaseType,
+              referenceId: created.id,
+              reason: `${body.purchaseType} ${created.purchaseNumber}`,
+              costPrice: unitPurchasePrice,
+              createdById: req.user!.id,
+            },
+          });
+        }
+
+        if (isDebitNote) {
+          await tx.vendor.update({
+            where: { id: body.vendorId },
+            data: { currentBalance: { decrement: totalAmount } },
+          });
+        } else if (balanceAmount > 0) {
+          await tx.vendor.update({
+            where: { id: body.vendorId },
+            data: { currentBalance: { increment: balanceAmount } },
+          });
+        }
+
+        if (paidAmount > 0 && !isDebitNote) {
+          const receiptNumber = await nextDocumentNumber(tx, shop.receiptPrefix, orgId);
+          await tx.payment.create({
+            data: {
+              organizationId: orgId,
+              receiptNumber,
+              partyType: "VENDOR",
+              vendorId: body.vendorId,
+              purchaseId: created.id,
+              direction: "OUT",
+              mode: body.paymentMode,
+              amount: paidAmount,
+              notes: `Payment for ${created.purchaseNumber}`,
+              createdById: req.user!.id,
+            },
+          });
+        }
+      }
+
+      return created;
+    })
+    );
+
+    await logAudit({
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "CREATE",
+      entity: "PURCHASE",
+      entityId: purchase.id,
+      details: {
+        purchaseNumber: purchase.purchaseNumber,
+        type: purchase.purchaseType,
+        totalAmount: purchase.totalAmount,
+      },
+    });
+
+    res.status(201).json({ purchase });
+  }
+);
+
+// Convert PO to Purchase Bill (GRN)
+router.post(
+  "/:id/receive",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER"),
+  async (req, res) => {
+    const { id } = req.params as { id: string };
+    const { vendorBillNo } = req.body as { vendorBillNo?: string };
+    const po = await prisma.purchase.findFirst({
+      where: { id, organizationId: req.user!.organizationId },
+      include: { items: true },
+    });
+    if (!po || po.purchaseType !== "PO") {
+      res.status(404).json({ error: "Purchase Order not found" });
+      return;
+    }
+
+    const orgId = req.user!.organizationId;
+    const shop = await prisma.shopProfile.findUniqueOrThrow({ where: { id: orgId } });
+    const received = await prisma.$transaction(async (tx) => {
+      const purchaseNumber = await nextDocumentNumber(tx, shop.purchasePrefix, orgId);
+      const updated = await tx.purchase.update({
+        where: { id },
+        data: {
+          purchaseNumber,
+          purchaseType: "GRN",
+          status: "RECEIVED",
+          vendorBillNo: vendorBillNo || null,
+          balanceAmount: po.totalAmount,
+          purchaseDate: new Date(),
+        },
+        include: { items: true, vendor: true },
+      });
+
+      for (const line of po.items) {
+        const baseQty = line.quantity * line.conversionFactor;
+        const unitCost = round2(line.rate / line.conversionFactor);
+        await tx.item.update({
+          where: { id: line.itemId },
+          data: { currentStock: { increment: baseQty }, purchasePrice: unitCost },
+        });
+        await tx.stockMovement.create({
+          data: {
+            itemId: line.itemId,
+            variantId: line.variantId,
+            type: "PURCHASE",
+            quantity: baseQty,
+            unitName: line.unitName,
+            referenceType: "GRN",
+            referenceId: updated.id,
+            reason: `GRN ${updated.purchaseNumber} (from ${po.purchaseNumber})`,
+            costPrice: unitCost,
+            createdById: req.user!.id,
+          },
+        });
+      }
+
+      await tx.vendor.update({
+        where: { id: po.vendorId },
+        data: { currentBalance: { increment: po.totalAmount } },
+      });
+
+      return updated;
+    });
+
+    await logAudit({
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "UPDATE",
+      entity: "PURCHASE",
+      entityId: received.id,
+      details: { convertedFromPO: po.purchaseNumber, grn: received.purchaseNumber },
+    });
+
+    res.json({ purchase: received });
+  }
+);
+
+export default router;

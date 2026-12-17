@@ -1,0 +1,585 @@
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../lib/prisma";
+import { requireAuth, requireRoles } from "../middleware/auth";
+import { validateBody } from "../middleware/validate";
+import { logAudit } from "../lib/audit";
+import { nextDocumentNumber } from "../lib/numbering";
+import { round2 } from "../lib/gst";
+import { withRetry } from "../lib/retry";
+
+const router = Router();
+
+// Payments list
+router.get("/payments", requireAuth, async (req, res) => {
+  const { partyType, mode, from, to } = req.query;
+  const where: Record<string, unknown> = { organizationId: req.user!.organizationId };
+  if (partyType) where.partyType = String(partyType);
+  if (mode) where.mode = String(mode);
+  if (from || to) {
+    where.paymentDate = {
+      ...(from ? { gte: new Date(String(from)) } : {}),
+      ...(to ? { lte: new Date(String(to) + "T23:59:59.999Z") } : {}),
+    };
+  }
+
+  const payments = await prisma.payment.findMany({
+    where,
+    include: {
+      customer: { select: { id: true, name: true, phone: true } },
+      vendor: { select: { id: true, name: true, phone: true } },
+      invoice: { select: { id: true, invoiceNumber: true } },
+      purchase: { select: { id: true, purchaseNumber: true } },
+    },
+    orderBy: { paymentDate: "desc" },
+    take: 200,
+  });
+  res.json({ payments });
+});
+
+router.get("/unpaid-bills", requireAuth, async (req, res) => {
+  const { partyType, partyId } = req.query;
+  if (!partyId) {
+    res.json({ bills: [] });
+    return;
+  }
+  if (partyType === "VENDOR") {
+    const purchases = await prisma.purchase.findMany({
+      where: {
+        organizationId: req.user!.organizationId,
+        vendorId: String(partyId),
+        status: { in: ["RECEIVED", "PARTIAL"] },
+        balanceAmount: { gt: 0 },
+      },
+      orderBy: { purchaseDate: "desc" },
+    });
+    res.json({
+      bills: purchases.map((p) => ({
+        id: p.id,
+        docNumber: p.purchaseNumber,
+        date: p.purchaseDate,
+        totalAmount: p.totalAmount,
+        balanceAmount: p.balanceAmount,
+      })),
+    });
+    return;
+  }
+
+  const invoices = await prisma.invoice.findMany({
+    where: {
+      organizationId: req.user!.organizationId,
+      customerId: String(partyId),
+      status: { in: ["ISSUED", "PARTIAL"] },
+      balanceAmount: { gt: 0 },
+    },
+    orderBy: { invoiceDate: "desc" },
+  });
+  res.json({
+    bills: invoices.map((i) => ({
+      id: i.id,
+      docNumber: i.invoiceNumber,
+      date: i.invoiceDate,
+      totalAmount: i.totalAmount,
+      balanceAmount: i.balanceAmount,
+    })),
+  });
+});
+
+const paymentSchema = z.object({
+  partyType: z.enum(["CUSTOMER", "VENDOR"]),
+  customerId: z.string().optional().nullable(),
+  vendorId: z.string().optional().nullable(),
+  invoiceId: z.string().optional().nullable(),
+  purchaseId: z.string().optional().nullable(),
+  allocations: z
+    .array(
+      z.object({
+        billId: z.string(),
+        amount: z.number().positive(),
+      })
+    )
+    .optional(),
+  idempotencyKey: z.string().optional().nullable(),
+  mode: z.enum(["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"]).default("CASH"),
+  amount: z.number().positive(),
+  autoAdjust: z.boolean().default(true),
+  chequeNumber: z.string().optional().nullable(),
+  chequeBank: z.string().optional().nullable(),
+  chequeDate: z.string().optional().nullable(),
+  referenceNo: z.string().optional().nullable(),
+  notes: z.string().optional().nullable(),
+  paymentDate: z.string().optional().nullable(),
+});
+
+router.post(
+  "/payments",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "CASHIER"),
+  validateBody(paymentSchema),
+  async (req, res) => {
+    const body = req.body as z.infer<typeof paymentSchema>;
+    if (body.partyType === "CUSTOMER" && !body.customerId) {
+      res.status(400).json({ error: "customerId is required for customer payment" });
+      return;
+    }
+    if (body.partyType === "VENDOR" && !body.vendorId) {
+      res.status(400).json({ error: "vendorId is required for vendor payment" });
+      return;
+    }
+
+    const orgId = req.user!.organizationId;
+    const idemKey =
+      body.idempotencyKey ||
+      (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : null);
+
+    if (idemKey) {
+      const existingPay = await prisma.payment.findFirst({
+        where: { organizationId: orgId, idempotencyKey: idemKey },
+        include: { customer: true, vendor: true },
+      });
+      if (existingPay) {
+        res.status(200).json({ payment: existingPay, idempotentReplay: true });
+        return;
+      }
+    }
+
+    if (body.partyType === "CUSTOMER" && body.customerId) {
+      const c = await prisma.customer.findFirst({
+        where: { id: body.customerId, organizationId: orgId },
+      });
+      if (!c) {
+        res.status(403).json({ error: "Customer does not belong to your organization" });
+        return;
+      }
+    }
+    if (body.partyType === "VENDOR" && body.vendorId) {
+      const v = await prisma.vendor.findFirst({
+        where: { id: body.vendorId, organizationId: orgId },
+      });
+      if (!v) {
+        res.status(403).json({ error: "Vendor does not belong to your organization" });
+        return;
+      }
+    }
+
+    const shop = await prisma.shopProfile.upsert({
+      where: { id: orgId },
+      update: {},
+      create: { id: orgId },
+    });
+
+    const payment = await withRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const receiptNumber = await nextDocumentNumber(tx, shop.receiptPrefix, orgId);
+        const direction = body.partyType === "CUSTOMER" ? "IN" : "OUT";
+
+        const created = await tx.payment.create({
+          data: {
+            organizationId: orgId,
+            receiptNumber,
+            idempotencyKey: idemKey || null,
+          partyType: body.partyType,
+          customerId: body.customerId || null,
+          vendorId: body.vendorId || null,
+          invoiceId: body.invoiceId || null,
+          purchaseId: body.purchaseId || null,
+          direction,
+          mode: body.mode,
+          amount: body.amount,
+          chequeNumber: body.chequeNumber || null,
+          chequeBank: body.chequeBank || null,
+          chequeDate: body.chequeDate ? new Date(body.chequeDate) : null,
+          chequeStatus: body.mode === "CHEQUE" ? "PENDING" : null,
+          referenceNo: body.referenceNo || null,
+          notes: body.notes || null,
+          paymentDate: body.paymentDate ? new Date(body.paymentDate) : new Date(),
+          createdById: req.user!.id,
+        },
+        include: { customer: true, vendor: true },
+      });
+
+      if (body.partyType === "CUSTOMER" && body.customerId) {
+        await tx.customer.update({
+          where: { id: body.customerId },
+          data: { currentBalance: { decrement: body.amount } },
+        });
+
+        let remaining = body.amount;
+        if (body.allocations && body.allocations.length > 0) {
+          for (const alloc of body.allocations) {
+            const inv = await tx.invoice.findUnique({ where: { id: alloc.billId } });
+            if (inv && inv.balanceAmount > 0) {
+              const apply = Math.min(alloc.amount, inv.balanceAmount);
+              const newPaid = round2(inv.paidAmount + apply);
+              const newBal = round2(inv.totalAmount - newPaid);
+              await tx.invoice.update({
+                where: { id: inv.id },
+                data: {
+                  paidAmount: newPaid,
+                  balanceAmount: newBal,
+                  status: newBal <= 0 ? "PAID" : "PARTIAL",
+                },
+              });
+            }
+          }
+        } else if (body.invoiceId) {
+          const inv = await tx.invoice.findUnique({ where: { id: body.invoiceId } });
+          if (inv && inv.balanceAmount > 0) {
+            const apply = Math.min(remaining, inv.balanceAmount);
+            const newPaid = round2(inv.paidAmount + apply);
+            const newBal = round2(inv.totalAmount - newPaid);
+            await tx.invoice.update({
+              where: { id: inv.id },
+              data: {
+                paidAmount: newPaid,
+                balanceAmount: newBal,
+                status: newBal <= 0 ? "PAID" : "PARTIAL",
+              },
+            });
+            remaining = round2(remaining - apply);
+          }
+        } else if (body.autoAdjust) {
+          const unpaid = await tx.invoice.findMany({
+            where: {
+              customerId: body.customerId,
+              status: { in: ["ISSUED", "PARTIAL"] },
+              balanceAmount: { gt: 0 },
+            },
+            orderBy: { invoiceDate: "asc" },
+          });
+          for (const inv of unpaid) {
+            if (remaining <= 0) break;
+            const apply = Math.min(remaining, inv.balanceAmount);
+            const newPaid = round2(inv.paidAmount + apply);
+            const newBal = round2(inv.totalAmount - newPaid);
+            await tx.invoice.update({
+              where: { id: inv.id },
+              data: {
+                paidAmount: newPaid,
+                balanceAmount: newBal,
+                status: newBal <= 0 ? "PAID" : "PARTIAL",
+              },
+            });
+            remaining = round2(remaining - apply);
+          }
+        }
+      }
+
+      if (body.partyType === "VENDOR" && body.vendorId) {
+        await tx.vendor.update({
+          where: { id: body.vendorId },
+          data: { currentBalance: { decrement: body.amount } },
+        });
+
+        let remaining = body.amount;
+        if (body.allocations && body.allocations.length > 0) {
+          for (const alloc of body.allocations) {
+            const pur = await tx.purchase.findUnique({ where: { id: alloc.billId } });
+            if (pur && pur.balanceAmount > 0) {
+              const apply = Math.min(alloc.amount, pur.balanceAmount);
+              const newPaid = round2(pur.paidAmount + apply);
+              const newBal = round2(pur.totalAmount - newPaid);
+              await tx.purchase.update({
+                where: { id: pur.id },
+                data: {
+                  paidAmount: newPaid,
+                  balanceAmount: newBal,
+                  status: newBal <= 0 ? "PAID" : "PARTIAL",
+                },
+              });
+            }
+          }
+        } else if (body.purchaseId) {
+          const pur = await tx.purchase.findUnique({ where: { id: body.purchaseId } });
+          if (pur && pur.balanceAmount > 0) {
+            const apply = Math.min(remaining, pur.balanceAmount);
+            const newPaid = round2(pur.paidAmount + apply);
+            const newBal = round2(pur.totalAmount - newPaid);
+            await tx.purchase.update({
+              where: { id: pur.id },
+              data: {
+                paidAmount: newPaid,
+                balanceAmount: newBal,
+                status: newBal <= 0 ? "PAID" : "PARTIAL",
+              },
+            });
+          }
+        } else if (body.autoAdjust) {
+          const unpaid = await tx.purchase.findMany({
+            where: {
+              vendorId: body.vendorId,
+              status: { in: ["RECEIVED", "PARTIAL"] },
+              balanceAmount: { gt: 0 },
+            },
+            orderBy: { purchaseDate: "asc" },
+          });
+          for (const pur of unpaid) {
+            if (remaining <= 0) break;
+            const apply = Math.min(remaining, pur.balanceAmount);
+            const newPaid = round2(pur.paidAmount + apply);
+            const newBal = round2(pur.totalAmount - newPaid);
+            await tx.purchase.update({
+              where: { id: pur.id },
+              data: {
+                paidAmount: newPaid,
+                balanceAmount: newBal,
+                status: newBal <= 0 ? "PAID" : "PARTIAL",
+              },
+            });
+            remaining = round2(remaining - apply);
+          }
+        }
+      }
+
+      return created;
+    })
+    );
+
+    await logAudit({
+      organizationId: orgId,
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "CREATE",
+      entity: "PAYMENT",
+      entityId: payment.id,
+      details: {
+        receiptNumber: payment.receiptNumber,
+        partyType: payment.partyType,
+        amount: payment.amount,
+        mode: payment.mode,
+      },
+    });
+
+    res.status(201).json({ payment });
+  }
+);
+
+// Update cheque status (CLEARED / BOUNCED)
+router.put(
+  "/payments/:id/cheque-status",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER"),
+  validateBody(z.object({ chequeStatus: z.enum(["PENDING", "CLEARED", "BOUNCED"]) })),
+  async (req, res) => {
+    const { id } = req.params as { id: string };
+    const orgId = req.user!.organizationId;
+    const existing = await prisma.payment.findFirst({ where: { id, organizationId: orgId } });
+    if (!existing) {
+      res.status(404).json({ error: "Payment not found" });
+      return;
+    }
+    const { chequeStatus } = req.body;
+    const payment = await prisma.payment.update({
+      where: { id },
+      data: { chequeStatus },
+    });
+    await logAudit({
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "UPDATE",
+      entity: "PAYMENT",
+      entityId: payment.id,
+      details: { chequeStatus },
+    });
+    res.json({ payment });
+  }
+);
+
+// Expenses
+router.get("/expenses", requireAuth, async (req, res) => {
+  const { from, to, category } = req.query;
+  const where: Record<string, unknown> = { organizationId: req.user!.organizationId };
+  if (category) where.category = String(category);
+  if (from || to) {
+    where.expenseDate = {
+      ...(from ? { gte: new Date(String(from)) } : {}),
+      ...(to ? { lte: new Date(String(to) + "T23:59:59.999Z") } : {}),
+    };
+  }
+  const expenses = await prisma.expense.findMany({
+    where,
+    orderBy: { expenseDate: "desc" },
+    take: 200,
+  });
+  res.json({ expenses });
+});
+
+const expenseSchema = z.object({
+  category: z.string().min(2),
+  description: z.string().min(2),
+  amount: z.number().positive(),
+  mode: z.enum(["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"]).default("CASH"),
+  referenceNo: z.string().optional().nullable(),
+  expenseDate: z.string().optional().nullable(),
+});
+
+router.post(
+  "/expenses",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "CASHIER"),
+  validateBody(expenseSchema),
+  async (req, res) => {
+    const body = req.body as z.infer<typeof expenseSchema>;
+    const orgId = req.user!.organizationId;
+    const expense = await prisma.$transaction(async (tx) => {
+      const expenseNumber = await nextDocumentNumber(tx, "EXP", orgId);
+      return tx.expense.create({
+        data: {
+          organizationId: orgId,
+          expenseNumber,
+          category: body.category,
+          description: body.description,
+          amount: body.amount,
+          mode: body.mode,
+          referenceNo: body.referenceNo || null,
+          expenseDate: body.expenseDate ? new Date(body.expenseDate) : new Date(),
+          createdById: req.user!.id,
+        },
+      });
+    });
+
+    await logAudit({
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "CREATE",
+      entity: "EXPENSE",
+      entityId: expense.id,
+      details: { expenseNumber: expense.expenseNumber, amount: expense.amount },
+    });
+
+    res.status(201).json({ expense });
+  }
+);
+
+// Cash & Bank Book
+router.get("/cash-bank-book", requireAuth, async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const book = req.query.book === "BANK" ? "BANK" : "CASH";
+  const modes = book === "CASH" ? ["CASH"] : ["UPI", "CARD", "BANK_TRANSFER", "CHEQUE"];
+
+  const [payments, expenses] = await Promise.all([
+    prisma.payment.findMany({
+      where: { organizationId: orgId, mode: { in: modes } },
+      include: { customer: true, vendor: true },
+      orderBy: { paymentDate: "desc" },
+      take: 150,
+    }),
+    prisma.expense.findMany({
+      where: { organizationId: orgId, mode: { in: modes } },
+      orderBy: { expenseDate: "desc" },
+      take: 150,
+    }),
+  ]);
+
+  const entries = [
+    ...payments.map((p) => ({
+      id: p.id,
+      date: p.paymentDate,
+      ref: p.receiptNumber,
+      party: p.customer?.name || p.vendor?.name || "Walk-in",
+      mode: p.mode,
+      type: p.direction === "IN" ? "RECEIPT" : "PAYMENT",
+      inAmount: p.direction === "IN" ? p.amount : 0,
+      outAmount: p.direction === "OUT" ? p.amount : 0,
+      notes: p.notes,
+    })),
+    ...expenses.map((e) => ({
+      id: e.id,
+      date: e.expenseDate,
+      ref: e.expenseNumber,
+      party: e.category,
+      mode: e.mode,
+      type: "EXPENSE",
+      inAmount: 0,
+      outAmount: e.amount,
+      notes: e.description,
+    })),
+  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+  const totalIn = round2(entries.reduce((s, e) => s + e.inAmount, 0));
+  const totalOut = round2(entries.reduce((s, e) => s + e.outAmount, 0));
+
+  res.json({ book, entries, totalIn, totalOut, netBalance: round2(totalIn - totalOut) });
+});
+
+// Day-End Closing / Cash Register
+router.get("/day-closing", requireAuth, async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const closings = await prisma.dayClosing.findMany({
+    where: { organizationId: orgId },
+    orderBy: { closingDate: "desc" },
+    take: 30,
+    include: { closedBy: { select: { id: true, name: true } } },
+  });
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayEnd = new Date();
+  todayEnd.setHours(23, 59, 59, 999);
+
+  const [cashPaymentsIn, cashPaymentsOut, cashExpenses, lastClosing] = await Promise.all([
+    prisma.payment.aggregate({
+      where: { organizationId: orgId, mode: "CASH", direction: "IN", paymentDate: { gte: todayStart, lte: todayEnd } },
+      _sum: { amount: true },
+    }),
+    prisma.payment.aggregate({
+      where: { organizationId: orgId, mode: "CASH", direction: "OUT", paymentDate: { gte: todayStart, lte: todayEnd } },
+      _sum: { amount: true },
+    }),
+    prisma.expense.aggregate({
+      where: { organizationId: orgId, mode: "CASH", expenseDate: { gte: todayStart, lte: todayEnd } },
+      _sum: { amount: true },
+    }),
+    prisma.dayClosing.findFirst({ where: { organizationId: orgId }, orderBy: { closingDate: "desc" } }),
+  ]);
+
+  const openingCash = lastClosing?.actualCash ?? 0;
+  const cashReceipts = cashPaymentsIn._sum.amount ?? 0;
+  const cashPayments = cashPaymentsOut._sum.amount ?? 0;
+  const expensesSum = cashExpenses._sum.amount ?? 0;
+  const expectedCash = round2(openingCash + cashReceipts - cashPayments - expensesSum);
+
+  res.json({
+    closings,
+    todaySummary: {
+      openingCash,
+      cashReceipts,
+      cashPayments,
+      cashExpenses: expensesSum,
+      expectedCash,
+    },
+  });
+});
+
+router.post(
+  "/day-closing",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "CASHIER"),
+  validateBody(
+    z.object({
+      openingCash: z.number().min(0),
+      cashReceipts: z.number().min(0),
+      cashPayments: z.number().min(0),
+      cashExpenses: z.number().min(0),
+      expectedCash: z.number(),
+      actualCash: z.number().min(0),
+      notes: z.string().optional().default(""),
+    })
+  ),
+  async (req, res) => {
+    const body = req.body;
+    const variance = round2(body.actualCash - body.expectedCash);
+    const closing = await prisma.dayClosing.create({
+      data: {
+        organizationId: req.user!.organizationId,
+        closingDate: new Date(),
+        ...body,
+        variance,
+        closedById: req.user!.id,
+      },
+    });
+    res.status(201).json({ closing });
+  }
+);
+
+export default router;

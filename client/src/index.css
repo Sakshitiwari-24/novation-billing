@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+  }
+}
+
+/* Print utilities for A4, A5, and 80mm Thermal Receipts */
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-thermal {
+    width: 78mm !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    font-size: 11px !important;
+  }
+  .print-a5 {
+    width: 148mm !important;
+    margin: 0 auto !important;
+    padding: 8mm !important;
+    font-size: 11px !important;
+  }
+  .print-a4 {
+    width: 210mm !important;
+    margin: 0 auto !important;
+    padding: 10mm !important;
+  }
+}

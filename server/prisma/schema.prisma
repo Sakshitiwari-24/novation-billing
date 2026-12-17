@@ -1,0 +1,464 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model ShopProfile {
+  id               String   @id @default(cuid())
+  name             String   @default("NovationBilling")
+  logoUrl          String?
+  signatureUrl     String?
+  upiQrUrl         String?
+  address          String   @default("142, Station Road, Industrial Area")
+  city             String   @default("Pune")
+  state            String   @default("Maharashtra")
+  stateCode        String   @default("27")
+  pincode          String   @default("411001")
+  gstin            String   @default("27AABCN1429B1Z5")
+  phone            String   @default("+91 98220 11223")
+  email            String   @default("billing@novationbilling.in")
+  bankName         String   @default("HDFC Bank")
+  accountNumber    String   @default("50200012345678")
+  ifscCode         String   @default("HDFC0000104")
+  branchName       String   @default("Station Road, Pune")
+  upiId            String   @default("novationbilling@hdfcbank")
+  invoiceTerms     String   @default("1. Goods once sold will not be taken back without original bill.\n2. Subject to jurisdiction.\n3. Interest @ 18% p.a. will be charged on overdue bills.")
+  invoicePrefix    String   @default("INV")
+  quotationPrefix  String   @default("QUO")
+  challanPrefix    String   @default("DC")
+  proformaPrefix   String   @default("PF")
+  creditNotePrefix String   @default("CN")
+  purchasePrefix   String   @default("PUR")
+  poPrefix         String   @default("PO")
+  debitNotePrefix  String   @default("DN")
+  receiptPrefix    String   @default("RCP")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model User {
+  id                  String          @id @default(cuid())
+  organizationId      String          @default("default")
+  name                String
+  email               String          @unique
+  passwordHash        String
+  role                String          @default("CASHIER") // SUPER_ADMIN | ADMIN | MANAGER | CASHIER | INVENTORY_MANAGER | ACCOUNTANT | AUDITOR
+  isActive            Boolean         @default(true)
+  tokenVersion        Int             @default(0)
+  failedLoginAttempts Int             @default(0)
+  lockedUntil         DateTime?
+  resetToken          String?
+  resetTokenExp       DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  auditLogs      AuditLog[]
+  invoices       Invoice[]
+  purchases      Purchase[]
+  payments       Payment[]
+  expenses       Expense[]
+  dayClosings    DayClosing[]
+  stockMovements StockMovement[]
+
+  @@index([organizationId])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String   @default("default")
+  userId         String?
+  user           User?    @relation(fields: [userId], references: [id])
+  userName       String
+  action         String   // CREATE | UPDATE | DELETE | CANCEL | ADJUST_STOCK | PRICE_CHANGE | LOGIN | SETTINGS
+  entity         String   // INVOICE | ITEM | USER | CUSTOMER | VENDOR | PURCHASE | PAYMENT | SHOP
+  entityId       String?
+  correlationId  String?
+  details        String?  // JSON string
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+}
+
+model Customer {
+  id               String    @id @default(cuid())
+  organizationId   String    @default("default")
+  name             String
+  contactPerson    String?
+  phone            String
+  email            String?
+  registrationType String    @default("Unregistered")
+  pan              String?
+  address          String?
+  landmark         String?
+  city             String?
+  country          String    @default("India")
+  state            String    @default("Maharashtra")
+  stateCode        String    @default("27")
+  pincode          String?
+  gstin            String?
+  imageUrl         String?
+  customerType     String    @default("RETAIL") // RETAIL | CONTRACTOR | WHOLESALE
+  creditLimit    Float     @default(0)
+  openingBalance Float     @default(0)
+  currentBalance Float     @default(0)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  invoices       Invoice[]
+  payments       Payment[]
+
+  @@index([organizationId])
+}
+
+model Vendor {
+  id               String     @id @default(cuid())
+  organizationId   String     @default("default")
+  name             String
+  contactPerson    String?
+  phone            String
+  email            String?
+  registrationType String     @default("Unregistered")
+  pan              String?
+  address          String?
+  landmark         String?
+  city             String?
+  country          String     @default("India")
+  state            String     @default("Maharashtra")
+  stateCode        String     @default("27")
+  pincode          String?
+  gstin            String?
+  imageUrl         String?
+  bankName       String?
+  accountNumber  String?
+  ifscCode       String?
+  openingBalance Float      @default(0)
+  currentBalance Float      @default(0)
+  isActive       Boolean    @default(true)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  purchases      Purchase[]
+  payments       Payment[]
+
+  @@index([organizationId])
+}
+
+model Category {
+  id             String  @id @default(cuid())
+  organizationId String  @default("default")
+  name           String
+  description    String?
+  items          Item[]
+
+  @@unique([organizationId, name])
+}
+
+model Brand {
+  id             String @id @default(cuid())
+  organizationId String @default("default")
+  name           String
+  items          Item[]
+
+  @@unique([organizationId, name])
+}
+
+model Item {
+  id             String          @id @default(cuid())
+  organizationId String          @default("default")
+  name           String
+  sku            String
+  barcode        String?
+  categoryId     String?
+  category       Category?       @relation(fields: [categoryId], references: [id])
+  brandId        String?
+  brand          Brand?          @relation(fields: [brandId], references: [id])
+  hsnCode        String?
+  baseUnit       String          @default("pcs")
+  gstRate        Float           @default(18)
+  purchasePrice  Float           @default(0)
+  sellingPrice   Float           @default(0)
+  wholesalePrice Float           @default(0)
+  mrp            Float           @default(0)
+  minStock       Float           @default(5)
+  currentStock   Float           @default(0)
+  rackLocation   String?
+  imageUrl       String?
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  variants       ItemVariant[]
+  units          ItemUnit[]
+  stockMovements StockMovement[]
+  invoiceItems   InvoiceItem[]
+  purchaseItems  PurchaseItem[]
+
+  @@unique([organizationId, sku])
+  @@index([organizationId, isActive])
+  @@index([organizationId, barcode])
+}
+
+model ItemVariant {
+  id             String          @id @default(cuid())
+  itemId         String
+  item           Item            @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  name           String
+  skuSuffix      String?
+  barcode        String?
+  size           String?
+  colour         String?
+  grade          String?
+  purchasePrice  Float           @default(0)
+  sellingPrice   Float           @default(0)
+  wholesalePrice Float           @default(0)
+  mrp            Float           @default(0)
+  currentStock   Float           @default(0)
+  stockMovements StockMovement[]
+  invoiceItems   InvoiceItem[]
+  purchaseItems  PurchaseItem[]
+}
+
+model ItemUnit {
+  id               String  @id @default(cuid())
+  itemId           String
+  item             Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  unitName         String
+  conversionFactor Float
+  barcode          String?
+  sellingPrice     Float?
+}
+
+model StockMovement {
+  id             String       @id @default(cuid())
+  organizationId String       @default("default")
+  itemId         String
+  item           Item         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  variantId      String?
+  variant        ItemVariant? @relation(fields: [variantId], references: [id])
+  type           String
+  quantity       Float
+  unitName       String       @default("pcs")
+  referenceType  String?
+  referenceId    String?
+  reason         String?
+  costPrice      Float        @default(0)
+  createdById    String?
+  createdBy      User?        @relation(fields: [createdById], references: [id])
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+}
+
+model Invoice {
+  id                     String        @id @default(cuid())
+  organizationId         String        @default("default")
+  invoiceNumber          String
+  invoiceTitle           String?
+  idempotencyKey         String?
+  invoiceType            String        @default("CASH")
+  status                 String        @default("PAID")
+  isTaxInclusive         Boolean       @default(false)
+  customerId             String?
+  customer               Customer?     @relation(fields: [customerId], references: [id])
+  customerName           String        @default("Walk-in Customer")
+  customerPhone          String?
+  customerGstin          String?
+  customerState          String        @default("Maharashtra")
+  customerStateCode      String        @default("27")
+  isInterState           Boolean       @default(false)
+  subtotal               Float         @default(0)
+  discountAmount         Float         @default(0)
+  taxableAmount          Float         @default(0)
+  cgstAmount             Float         @default(0)
+  sgstAmount             Float         @default(0)
+  igstAmount             Float         @default(0)
+  roundOff               Float         @default(0)
+  additionalChargeName   String?
+  additionalChargeAmount Float         @default(0)
+  totalAmount            Float         @default(0)
+  paidAmount             Float         @default(0)
+  balanceAmount          Float         @default(0)
+  termsTitle             String?
+  termsDetail            String?
+  poNumber               String?
+  poDate                 DateTime?
+  customFields           String?       // JSON array of { label, value }
+  notes                  String?
+  originalInvoiceId      String?
+  createdById            String?
+  createdBy              User?         @relation(fields: [createdById], references: [id])
+  invoiceDate            DateTime      @default(now())
+  dueDate                DateTime?
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+  items                  InvoiceItem[]
+  payments               Payment[]
+
+  @@unique([organizationId, invoiceNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, invoiceDate])
+  @@index([organizationId, status])
+  @@index([organizationId, customerId])
+}
+
+model InvoiceItem {
+  id               String       @id @default(cuid())
+  invoiceId        String
+  invoice          Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  itemId           String
+  item             Item         @relation(fields: [itemId], references: [id])
+  variantId        String?
+  variant          ItemVariant? @relation(fields: [variantId], references: [id])
+  itemName         String
+  itemNote         String?
+  hsnCode          String?
+  quantity         Float
+  unitName         String       @default("pcs")
+  conversionFactor Float        @default(1)
+  rate             Float
+  discountPercent  Float        @default(0)
+  discountAmount   Float        @default(0)
+  taxableAmount    Float
+  gstRate          Float
+  cgstAmount       Float        @default(0)
+  sgstAmount       Float        @default(0)
+  igstAmount       Float        @default(0)
+  totalAmount      Float
+}
+
+model Purchase {
+  id             String         @id @default(cuid())
+  organizationId String         @default("default")
+  purchaseNumber String
+  purchaseType   String         @default("BILL")
+  status         String         @default("RECEIVED")
+  vendorId       String
+  vendor         Vendor         @relation(fields: [vendorId], references: [id])
+  vendorBillNo   String?
+  vendorBillDate DateTime?
+  isInterState   Boolean        @default(false)
+  subtotal       Float          @default(0)
+  discountAmount Float          @default(0)
+  taxableAmount  Float          @default(0)
+  cgstAmount     Float          @default(0)
+  sgstAmount     Float          @default(0)
+  igstAmount     Float          @default(0)
+  roundOff       Float          @default(0)
+  totalAmount    Float          @default(0)
+  paidAmount     Float          @default(0)
+  balanceAmount  Float          @default(0)
+  notes          String?
+  createdById    String?
+  createdBy      User?          @relation(fields: [createdById], references: [id])
+  purchaseDate   DateTime       @default(now())
+  dueDate        DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  items          PurchaseItem[]
+  payments       Payment[]
+
+  @@unique([organizationId, purchaseNumber])
+  @@index([organizationId])
+}
+
+model PurchaseItem {
+  id               String       @id @default(cuid())
+  purchaseId       String
+  purchase         Purchase     @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  itemId           String
+  item             Item         @relation(fields: [itemId], references: [id])
+  variantId        String?
+  variant          ItemVariant? @relation(fields: [variantId], references: [id])
+  itemName         String
+  hsnCode          String?
+  quantity         Float
+  unitName         String       @default("pcs")
+  conversionFactor Float        @default(1)
+  rate             Float
+  discountAmount   Float        @default(0)
+  taxableAmount    Float
+  gstRate          Float
+  cgstAmount       Float        @default(0)
+  sgstAmount       Float        @default(0)
+  igstAmount       Float        @default(0)
+  totalAmount      Float
+  newSellingPrice  Float?
+}
+
+model Payment {
+  id             String    @id @default(cuid())
+  organizationId String    @default("default")
+  receiptNumber  String
+  idempotencyKey String?
+  partyType      String
+  customerId     String?
+  customer       Customer? @relation(fields: [customerId], references: [id])
+  vendorId       String?
+  vendor         Vendor?   @relation(fields: [vendorId], references: [id])
+  invoiceId      String?
+  invoice        Invoice?  @relation(fields: [invoiceId], references: [id])
+  purchaseId     String?
+  purchase       Purchase? @relation(fields: [purchaseId], references: [id])
+  direction      String
+  mode           String    @default("CASH")
+  amount         Float
+  chequeNumber   String?
+  chequeBank     String?
+  chequeDate     DateTime?
+  chequeStatus   String?
+  referenceNo    String?
+  notes          String?
+  paymentDate    DateTime  @default(now())
+  createdById    String?
+  createdBy      User?     @relation(fields: [createdById], references: [id])
+  createdAt      DateTime  @default(now())
+
+  @@unique([organizationId, receiptNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, paymentDate])
+}
+
+model Expense {
+  id             String   @id @default(cuid())
+  organizationId String   @default("default")
+  expenseNumber  String
+  category       String
+  description    String
+  amount         Float
+  mode           String   @default("CASH")
+  referenceNo    String?
+  expenseDate    DateTime @default(now())
+  createdById    String?
+  createdBy      User?    @relation(fields: [createdById], references: [id])
+  createdAt      DateTime @default(now())
+
+  @@unique([organizationId, expenseNumber])
+  @@index([organizationId])
+}
+
+model DayClosing {
+  id             String   @id @default(cuid())
+  organizationId String   @default("default")
+  closingDate    DateTime
+  openingCash    Float    @default(0)
+  cashSales      Float    @default(0)
+  cashReceipts   Float    @default(0)
+  cashPayments   Float    @default(0)
+  cashExpenses   Float    @default(0)
+  expectedCash   Float    @default(0)
+  actualCash     Float    @default(0)
+  variance       Float    @default(0)
+  notes          String?
+  closedById     String?
+  closedBy       User?    @relation(fields: [closedById], references: [id])
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+}
+
+model Sequence {
+  key   String @id
+  value Int    @default(0)
+}

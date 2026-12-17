@@ -1,0 +1,391 @@
+import { Router } from "express";
+import { prisma } from "../lib/prisma";
+import { requireAuth } from "../middleware/auth";
+import { round2 } from "../lib/gst";
+
+const router = Router();
+
+function dateRange(from?: unknown, to?: unknown) {
+  if (!from && !to) return undefined;
+  return {
+    ...(from ? { gte: new Date(String(from)) } : {}),
+    ...(to ? { lte: new Date(String(to) + "T23:59:59.999Z") } : {}),
+  };
+}
+
+router.get("/dashboard", requireAuth, async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const fourteenDaysAgo = new Date(now.getTime() - 13 * 24 * 60 * 60 * 1000);
+
+  const [
+    todaySalesAgg,
+    monthSalesAgg,
+    receivablesAgg,
+    payablesAgg,
+    allItems,
+    recentInvoices,
+    chartInvoices,
+    categoryItems,
+  ] = await Promise.all([
+    prisma.invoice.aggregate({
+      where: {
+        organizationId: orgId,
+        invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+        status: { notIn: ["CANCELLED", "HELD"] },
+        invoiceDate: { gte: todayStart },
+      },
+      _sum: { totalAmount: true },
+      _count: true,
+    }),
+    prisma.invoice.aggregate({
+      where: {
+        organizationId: orgId,
+        invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+        status: { notIn: ["CANCELLED", "HELD"] },
+        invoiceDate: { gte: monthStart },
+      },
+      _sum: { totalAmount: true },
+    }),
+    prisma.customer.aggregate({
+      where: { organizationId: orgId, isActive: true, currentBalance: { gt: 0 } },
+      _sum: { currentBalance: true },
+    }),
+    prisma.vendor.aggregate({
+      where: { organizationId: orgId, isActive: true, currentBalance: { gt: 0 } },
+      _sum: { currentBalance: true },
+    }),
+    prisma.item.findMany({ where: { organizationId: orgId, isActive: true } }),
+    prisma.invoice.findMany({
+      where: { organizationId: orgId, status: { not: "HELD" } },
+      orderBy: { createdAt: "desc" },
+      take: 6,
+    }),
+    prisma.invoice.findMany({
+      where: {
+        organizationId: orgId,
+        invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+        status: { notIn: ["CANCELLED", "HELD"] },
+        invoiceDate: { gte: fourteenDaysAgo },
+      },
+      select: { invoiceDate: true, totalAmount: true },
+    }),
+    prisma.invoiceItem.findMany({
+      where: {
+        invoice: {
+          organizationId: orgId,
+          invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+          status: { notIn: ["CANCELLED", "HELD"] },
+          invoiceDate: { gte: monthStart },
+        },
+      },
+      include: { item: { include: { category: true } } },
+    }),
+  ]);
+
+  const lowStockItems = allItems.filter((i) => i.currentStock <= i.minStock);
+
+  // Build 14-day sales series
+  const dailyMap: Record<string, number> = {};
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+    const key = d.toISOString().slice(0, 10);
+    dailyMap[key] = 0;
+  }
+  for (const inv of chartInvoices) {
+    const key = inv.invoiceDate.toISOString().slice(0, 10);
+    if (key in dailyMap) dailyMap[key] = round2(dailyMap[key] + inv.totalAmount);
+  }
+  const salesTrend = Object.entries(dailyMap).map(([date, amount]) => ({
+    date: date.slice(5),
+    amount,
+  }));
+
+  // Sales by category
+  const catMap: Record<string, number> = {};
+  for (const line of categoryItems) {
+    const cat = line.item?.category?.name || "Uncategorized";
+    catMap[cat] = round2((catMap[cat] || 0) + line.totalAmount);
+  }
+  const salesByCategory = Object.entries(catMap).map(([name, value]) => ({ name, value }));
+
+  res.json({
+    kpis: {
+      todaySales: todaySalesAgg._sum.totalAmount ?? 0,
+      todayInvoices: todaySalesAgg._count,
+      monthSales: monthSalesAgg._sum.totalAmount ?? 0,
+      totalReceivables: receivablesAgg._sum.currentBalance ?? 0,
+      totalPayables: payablesAgg._sum.currentBalance ?? 0,
+      lowStockCount: lowStockItems.length,
+      totalItems: allItems.length,
+    },
+    lowStockItems: lowStockItems.slice(0, 8),
+    recentInvoices,
+    salesTrend,
+    salesByCategory,
+  });
+});
+
+router.get("/sales", requireAuth, async (req, res) => {
+  const { from, to } = req.query;
+  const range = dateRange(from, to);
+
+  const invoices = await prisma.invoice.findMany({
+    where: {
+      organizationId: req.user!.organizationId,
+      invoiceType: { in: ["CASH", "CREDIT"] },
+      status: { notIn: ["CANCELLED", "HELD"] },
+      ...(range ? { invoiceDate: range } : {}),
+    },
+    include: {
+      createdBy: { select: { id: true, name: true } },
+      items: { include: { item: { include: { category: true } } } },
+    },
+    orderBy: { invoiceDate: "desc" },
+  });
+
+  const byItem: Record<string, { itemName: string; qty: number; revenue: number }> = {};
+  const byCategory: Record<string, { category: string; revenue: number }> = {};
+  const byCustomer: Record<string, { customerName: string; count: number; revenue: number }> = {};
+  const byStaff: Record<string, { staffName: string; count: number; revenue: number }> = {};
+
+  let totalSales = 0;
+  let totalTax = 0;
+
+  for (const inv of invoices) {
+    totalSales += inv.totalAmount;
+    totalTax += inv.cgstAmount + inv.sgstAmount + inv.igstAmount;
+
+    const cKey = inv.customerName;
+    if (!byCustomer[cKey]) byCustomer[cKey] = { customerName: cKey, count: 0, revenue: 0 };
+    byCustomer[cKey].count += 1;
+    byCustomer[cKey].revenue = round2(byCustomer[cKey].revenue + inv.totalAmount);
+
+    const sKey = inv.createdBy?.name || "System";
+    if (!byStaff[sKey]) byStaff[sKey] = { staffName: sKey, count: 0, revenue: 0 };
+    byStaff[sKey].count += 1;
+    byStaff[sKey].revenue = round2(byStaff[sKey].revenue + inv.totalAmount);
+
+    for (const line of inv.items) {
+      if (!byItem[line.itemId]) {
+        byItem[line.itemId] = { itemName: line.itemName, qty: 0, revenue: 0 };
+      }
+      byItem[line.itemId].qty += line.quantity * line.conversionFactor;
+      byItem[line.itemId].revenue = round2(byItem[line.itemId].revenue + line.totalAmount);
+
+      const cat = line.item?.category?.name || "Uncategorized";
+      if (!byCategory[cat]) byCategory[cat] = { category: cat, revenue: 0 };
+      byCategory[cat].revenue = round2(byCategory[cat].revenue + line.totalAmount);
+    }
+  }
+
+  res.json({
+    summary: {
+      invoiceCount: invoices.length,
+      totalSales: round2(totalSales),
+      totalTax: round2(totalTax),
+    },
+    invoices,
+    byItem: Object.values(byItem).sort((a, b) => b.revenue - a.revenue),
+    byCategory: Object.values(byCategory).sort((a, b) => b.revenue - a.revenue),
+    byCustomer: Object.values(byCustomer).sort((a, b) => b.revenue - a.revenue),
+    byStaff: Object.values(byStaff).sort((a, b) => b.revenue - a.revenue),
+  });
+});
+
+router.get("/purchases", requireAuth, async (req, res) => {
+  const { from, to } = req.query;
+  const range = dateRange(from, to);
+
+  const purchases = await prisma.purchase.findMany({
+    where: {
+      organizationId: req.user!.organizationId,
+      purchaseType: { in: ["BILL", "GRN"] },
+      status: { not: "CANCELLED" },
+      ...(range ? { purchaseDate: range } : {}),
+    },
+    include: { vendor: true, items: true },
+    orderBy: { purchaseDate: "desc" },
+  });
+
+  const totalPurchases = round2(purchases.reduce((s, p) => s + p.totalAmount, 0));
+  const totalGst = round2(
+    purchases.reduce((s, p) => s + p.cgstAmount + p.sgstAmount + p.igstAmount, 0)
+  );
+
+  res.json({
+    summary: { count: purchases.length, totalPurchases, totalGst },
+    purchases,
+  });
+});
+
+router.get("/profit-loss", requireAuth, async (req, res) => {
+  const { from, to } = req.query;
+  const range = dateRange(from, to);
+
+  const orgId = req.user!.organizationId;
+  const [invoiceItems, expenses] = await Promise.all([
+    prisma.invoiceItem.findMany({
+      where: {
+        invoice: {
+          organizationId: orgId,
+          invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+          status: { notIn: ["CANCELLED", "HELD"] },
+          ...(range ? { invoiceDate: range } : {}),
+        },
+      },
+      include: { item: true },
+    }),
+    prisma.expense.findMany({
+      where: {
+        organizationId: orgId,
+        ...(range ? { expenseDate: range } : {}),
+      },
+    }),
+  ]);
+
+  let totalRevenue = 0;
+  let totalCost = 0;
+  const marginMap: Record<
+    string,
+    { itemName: string; qty: number; revenue: number; cost: number; profit: number; marginPct: number }
+  > = {};
+
+  for (const line of invoiceItems) {
+    const baseQty = line.quantity * line.conversionFactor;
+    const lineRevenue = line.taxableAmount;
+    const lineCost = round2(baseQty * (line.item?.purchasePrice || 0));
+    totalRevenue += lineRevenue;
+    totalCost += lineCost;
+
+    if (!marginMap[line.itemId]) {
+      marginMap[line.itemId] = {
+        itemName: line.itemName,
+        qty: 0,
+        revenue: 0,
+        cost: 0,
+        profit: 0,
+        marginPct: 0,
+      };
+    }
+    const m = marginMap[line.itemId];
+    m.qty += baseQty;
+    m.revenue = round2(m.revenue + lineRevenue);
+    m.cost = round2(m.cost + lineCost);
+    m.profit = round2(m.revenue - m.cost);
+    m.marginPct = m.revenue > 0 ? round2((m.profit / m.revenue) * 100) : 0;
+  }
+
+  const totalExpenses = round2(expenses.reduce((s, e) => s + e.amount, 0));
+  const grossProfit = round2(totalRevenue - totalCost);
+  const netProfit = round2(grossProfit - totalExpenses);
+
+  res.json({
+    summary: {
+      totalRevenue: round2(totalRevenue),
+      totalCost: round2(totalCost),
+      grossProfit,
+      totalExpenses,
+      netProfit,
+    },
+    itemMargins: Object.values(marginMap).sort((a, b) => b.profit - a.profit),
+  });
+});
+
+router.get("/gst", requireAuth, async (req, res) => {
+  const { from, to } = req.query;
+  const range = dateRange(from, to);
+
+  const orgId = req.user!.organizationId;
+  const [invoices, purchases] = await Promise.all([
+    prisma.invoice.findMany({
+      where: {
+        organizationId: orgId,
+        invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+        status: { notIn: ["CANCELLED", "HELD"] },
+        ...(range ? { invoiceDate: range } : {}),
+      },
+      include: { items: true },
+      orderBy: { invoiceDate: "desc" },
+    }),
+    prisma.purchase.findMany({
+      where: {
+        organizationId: orgId,
+        purchaseType: { in: ["BILL", "GRN"] },
+        status: { not: "CANCELLED" },
+        ...(range ? { purchaseDate: range } : {}),
+      },
+    }),
+  ]);
+
+  const b2b = invoices.filter((i) => Boolean(i.customerGstin));
+  const b2c = invoices.filter((i) => !i.customerGstin);
+
+  const hsnMap: Record<
+    string,
+    {
+      hsnCode: string;
+      qty: number;
+      taxableValue: number;
+      cgst: number;
+      sgst: number;
+      igst: number;
+      totalTax: number;
+    }
+  > = {};
+
+  for (const inv of invoices) {
+    for (const line of inv.items) {
+      const hsn = line.hsnCode || "N/A";
+      if (!hsnMap[hsn]) {
+        hsnMap[hsn] = {
+          hsnCode: hsn,
+          qty: 0,
+          taxableValue: 0,
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          totalTax: 0,
+        };
+      }
+      const h = hsnMap[hsn];
+      h.qty += line.quantity * line.conversionFactor;
+      h.taxableValue = round2(h.taxableValue + line.taxableAmount);
+      h.cgst = round2(h.cgst + line.cgstAmount);
+      h.sgst = round2(h.sgst + line.sgstAmount);
+      h.igst = round2(h.igst + line.igstAmount);
+      h.totalTax = round2(h.cgst + h.sgst + h.igst);
+    }
+  }
+
+  const outputTax = round2(
+    invoices.reduce((s, i) => s + i.cgstAmount + i.sgstAmount + i.igstAmount, 0)
+  );
+  const inputTaxCredit = round2(
+    purchases.reduce((s, p) => s + p.cgstAmount + p.sgstAmount + p.igstAmount, 0)
+  );
+
+  res.json({
+    gstr1: {
+      b2bCount: b2b.length,
+      b2bTaxable: round2(b2b.reduce((s, i) => s + i.taxableAmount, 0)),
+      b2cCount: b2c.length,
+      b2cTaxable: round2(b2c.reduce((s, i) => s + i.taxableAmount, 0)),
+      outputCgst: round2(invoices.reduce((s, i) => s + i.cgstAmount, 0)),
+      outputSgst: round2(invoices.reduce((s, i) => s + i.sgstAmount, 0)),
+      outputIgst: round2(invoices.reduce((s, i) => s + i.igstAmount, 0)),
+      outputTax,
+      hsnSummary: Object.values(hsnMap),
+      b2bInvoices: b2b,
+    },
+    itc: {
+      purchaseCount: purchases.length,
+      inputTaxCredit,
+      netGstPayable: round2(outputTax - inputTaxCredit),
+    },
+  });
+});
+
+export default router;

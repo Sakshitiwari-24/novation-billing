@@ -1,0 +1,605 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Printer,
+  RotateCcw,
+  XCircle,
+  ArrowRightLeft,
+  Search,
+  MessageCircle,
+  IndianRupee,
+  FileDown,
+  Copy,
+  Truck,
+  Edit2,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { useAuth } from "@/store/auth";
+import { formatDate, formatINR } from "@/lib/format";
+import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
+import { InvoicePrintModal, type PrintableInvoice } from "@/components/print/InvoicePrintModal";
+import type { ColumnDef } from "@tanstack/react-table";
+
+function buildWhatsAppUrl(phone: string | null | undefined, message: string) {
+  const digits = phone ? phone.replace(/\D/g, "").slice(-10) : "";
+  const target = digits ? `91${digits}` : "";
+  return `https://wa.me/${target}?text=${encodeURIComponent(message)}`;
+}
+
+export function InvoicesPage() {
+  const { shop } = useAuth();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<"ALL" | "OUTSTANDING">("ALL");
+  const [invoices, setInvoices] = useState<any[]>([]);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [printInv, setPrintInv] = useState<PrintableInvoice | null>(null);
+  const [returnInv, setReturnInv] = useState<any | null>(null);
+  const [returnReason, setReturnReason] = useState("Customer Return");
+
+  // Pay Outstanding modal
+  const [payInv, setPayInv] = useState<any | null>(null);
+  const [payAmount, setPayAmount] = useState<number>(0);
+  const [payMode, setPayMode] = useState("CASH");
+  const [payRef, setPayRef] = useState("");
+  const [payNotes, setPayNotes] = useState("");
+  const [paying, setPaying] = useState(false);
+
+  // Payment receipt modal after paying
+  const [receiptData, setReceiptData] = useState<{
+    payment: any;
+    invoice: any;
+  } | null>(null);
+
+  const load = async () => {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (typeFilter) params.set("invoiceType", typeFilter);
+    const res = await api<{ invoices: any[] }>(`/sales?${params.toString()}`);
+    setInvoices(res.invoices);
+  };
+
+  useEffect(() => {
+    load();
+  }, [typeFilter]);
+
+  const outstandingInvoices = useMemo(
+    () =>
+      invoices.filter(
+        (inv) =>
+          inv.balanceAmount > 0 &&
+          inv.status !== "CANCELLED" &&
+          inv.status !== "HELD" &&
+          ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType)
+      ),
+    [invoices]
+  );
+
+  const totalOutstanding = useMemo(
+    () => outstandingInvoices.reduce((s, i) => s + i.balanceAmount, 0),
+    [outstandingInvoices]
+  );
+
+  const openPayModal = (inv: any) => {
+    setPayInv(inv);
+    setPayAmount(inv.balanceAmount);
+    setPayMode("CASH");
+    setPayRef("");
+    setPayNotes(`Payment against ${inv.invoiceNumber}`);
+  };
+
+  const handlePaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payInv || payAmount <= 0) return;
+    setPaying(true);
+    try {
+      const res = await api<{ payment: any }>("/accounts/payments", {
+        method: "POST",
+        body: JSON.stringify({
+          partyType: "CUSTOMER",
+          customerId: payInv.customerId,
+          invoiceId: payInv.id,
+          mode: payMode,
+          amount: Number(payAmount),
+          referenceNo: payRef || null,
+          notes: payNotes || null,
+        }),
+      });
+      const paidInvSnapshot = payInv;
+      setPayInv(null);
+      await load();
+      setReceiptData({ payment: res.payment, invoice: paidInvSnapshot });
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const handleCancel = async (inv: any) => {
+    if (!confirm(`Cancel ${inv.invoiceNumber}? Stock and balances will be reversed.`)) return;
+    await api(`/sales/${inv.id}/cancel`, {
+      method: "PUT",
+      body: JSON.stringify({ reason: "Cancelled by user" }),
+    });
+    load();
+  };
+
+  const handleConvert = async (inv: any) => {
+    const res = await api<{ invoice: PrintableInvoice }>(`/sales/${inv.id}/convert`, {
+      method: "POST",
+      body: JSON.stringify({ invoiceType: "CASH", paidAmount: inv.totalAmount, paymentMode: "CASH" }),
+    });
+    load();
+    setPrintInv(res.invoice);
+  };
+
+  const handleConvertToChallan = async (inv: any) => {
+    const res = await api<{ challan: PrintableInvoice }>(`/sales/${inv.id}/to-challan`, {
+      method: "POST",
+    });
+    await load();
+    setPrintInv(res.challan);
+  };
+
+  const handleFullReturn = async () => {
+    if (!returnInv) return;
+    await api(`/sales/${returnInv.id}/return`, {
+      method: "POST",
+      body: JSON.stringify({
+        reason: returnReason,
+        items: returnInv.items.map((it: any) => ({
+          itemId: it.itemId,
+          variantId: it.variantId,
+          itemName: it.itemName,
+          hsnCode: it.hsnCode,
+          quantity: it.quantity,
+          unitName: it.unitName,
+          conversionFactor: it.conversionFactor,
+          rate: it.rate,
+          gstRate: it.gstRate,
+        })),
+      }),
+    });
+    setReturnInv(null);
+    load();
+  };
+
+  const getDueReminderLink = (inv: any) => {
+    const msg = [
+      `Hello ${inv.customerName},`,
+      `Payment Reminder from *${shop?.name || "NovationBilling"}*`,
+      `Invoice No: *${inv.invoiceNumber}*`,
+      `Invoice Date: ${formatDate(inv.invoiceDate)}`,
+      inv.dueDate ? `Due Date: ${formatDate(inv.dueDate)}` : null,
+      `Bill Total: ${formatINR(inv.totalAmount)}`,
+      `Paid: ${formatINR(inv.paidAmount)}`,
+      `*Balance Due: ${formatINR(inv.balanceAmount)}*`,
+      shop?.upiId ? `Pay via UPI: ${shop.upiId}` : null,
+      `Please arrange payment at your earliest convenience. Thank you!`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return buildWhatsAppUrl(inv.customerPhone || inv.customer?.phone, msg);
+  };
+
+  const getReceiptWhatsAppLink = (payment: any, inv: any) => {
+    const msg = [
+      `Hello ${inv.customerName},`,
+      `Payment Receipt from *${shop?.name || "NovationBilling"}*`,
+      `Receipt No: *${payment.receiptNumber}*`,
+      `Against Invoice: ${inv.invoiceNumber}`,
+      `Date: ${formatDate(payment.paymentDate)}`,
+      `Payment Mode: ${payment.mode}`,
+      `*Amount Received: ${formatINR(payment.amount)}*`,
+      `Thank you for your payment!`,
+    ].join("\n");
+    return buildWhatsAppUrl(inv.customerPhone || inv.customer?.phone, msg);
+  };
+
+  const baseColumns: ColumnDef<any>[] = [
+    {
+      accessorKey: "invoiceNumber",
+      header: "Invoice #",
+      cell: ({ row }) => (
+        <div>
+          <p className="font-semibold text-slate-900">{row.original.invoiceNumber}</p>
+          <p className="text-[11px] text-slate-400">{row.original.invoiceType}</p>
+        </div>
+      ),
+    },
+    {
+      accessorKey: "invoiceDate",
+      header: "Date",
+      cell: ({ row }) => (
+        <div className="text-xs">
+          <p>{formatDate(row.original.invoiceDate)}</p>
+          {row.original.dueDate && (
+            <p className="text-[10px] text-slate-400">Due: {formatDate(row.original.dueDate)}</p>
+          )}
+        </div>
+      ),
+    },
+    {
+      accessorKey: "customerName",
+      header: "Customer",
+      cell: ({ row }) => (
+        <div>
+          <p className="font-medium">{row.original.customerName}</p>
+          {(row.original.customerPhone || row.original.customer?.phone) && (
+            <p className="text-[11px] text-slate-400">
+              {row.original.customerPhone || row.original.customer?.phone}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      accessorKey: "totalAmount",
+      header: "Total",
+      cell: ({ row }) => <span className="font-semibold">{formatINR(row.original.totalAmount)}</span>,
+    },
+    {
+      accessorKey: "balanceAmount",
+      header: "Balance",
+      cell: ({ row }) =>
+        row.original.balanceAmount > 0 ? (
+          <span className="font-semibold text-rose-600">{formatINR(row.original.balanceAmount)}</span>
+        ) : (
+          <span className="text-emerald-600">₹0.00</span>
+        ),
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => {
+        const s = row.original.status;
+        return (
+          <Badge
+            variant={
+              s === "PAID"
+                ? "success"
+                : s === "CANCELLED"
+                  ? "danger"
+                  : s === "HELD"
+                    ? "info"
+                    : "warning"
+            }
+          >
+            {s}
+          </Badge>
+        );
+      },
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: ({ row }) => {
+        const inv = row.original;
+        const isUnpaid =
+          inv.balanceAmount > 0 &&
+          inv.status !== "CANCELLED" &&
+          inv.status !== "HELD" &&
+          ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType);
+
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            {isUnpaid && inv.customerId && (
+              <Button
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-700"
+                onClick={() => openPayModal(inv)}
+                title="Pay Outstanding"
+              >
+                <IndianRupee className="h-3.5 w-3.5" /> Pay
+              </Button>
+            )}
+            {isUnpaid && (
+              <a
+                href={getDueReminderLink(inv)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                title="Send Due Payment Reminder on WhatsApp"
+              >
+                <MessageCircle className="h-3.5 w-3.5" /> Remind
+              </a>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setPrintInv(inv)} title="Print / Save PDF">
+              <Printer className="h-3.5 w-3.5" />
+            </Button>
+            {inv.status !== "CANCELLED" && inv.invoiceType !== "CREDIT_NOTE" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => navigate("/create-invoice", { state: { editInvoice: inv } })}
+                title="Edit Invoice"
+              >
+                <Edit2 className="h-3.5 w-3.5 text-slate-700" />
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate("/create-invoice", { state: { duplicateFrom: inv } })}
+              title="Duplicate Invoice (Monthly Repeat)"
+            >
+              <Copy className="h-3.5 w-3.5 text-indigo-600" />
+            </Button>
+            {inv.status !== "CANCELLED" &&
+              ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleConvertToChallan(inv)}
+                  title="Convert to Delivery Challan"
+                >
+                  <Truck className="h-3.5 w-3.5 text-emerald-600" />
+                </Button>
+              )}
+            {(inv.status === "HELD" ||
+              inv.invoiceType === "QUOTATION" ||
+              inv.invoiceType === "PROFORMA") && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => handleConvert(inv)}
+                title="Convert to Tax Invoice"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-600" />
+              </Button>
+            )}
+            {inv.status !== "CANCELLED" &&
+              ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"].includes(inv.invoiceType) && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setReturnInv(inv)}
+                    title="Sales Return / Credit Note"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-amber-600" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleCancel(inv)}
+                    title="Cancel Invoice"
+                  >
+                    <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                  </Button>
+                </>
+              )}
+          </div>
+        );
+      },
+    },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant={tab === "ALL" ? "primary" : "outline"}
+            onClick={() => setTab("ALL")}
+          >
+            All Invoices &amp; Returns
+          </Button>
+          <Button
+            size="sm"
+            variant={tab === "OUTSTANDING" ? "primary" : "outline"}
+            onClick={() => setTab("OUTSTANDING")}
+          >
+            Pay Outstanding ({outstandingInvoices.length})
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-60">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Input
+              placeholder="Search invoice # or customer..."
+              className="pl-9"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && load()}
+            />
+          </div>
+          {tab === "ALL" && (
+            <Select
+              className="w-40"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+            >
+              <option value="">All Types</option>
+              <option value="REGULAR">Regular</option>
+              <option value="BILL_OF_SUPPLY">Bill of Supply</option>
+              <option value="CASH">Cash Invoices</option>
+              <option value="CREDIT">Credit Invoices</option>
+              <option value="CHALLAN">Delivery Challans</option>
+              <option value="CREDIT_NOTE">Credit Notes</option>
+            </Select>
+          )}
+          <Button variant="outline" onClick={load}>
+            Filter
+          </Button>
+        </div>
+      </div>
+
+      {tab === "OUTSTANDING" && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 no-print">
+          <Card className="p-4">
+            <p className="text-xs text-slate-500">Pending Invoices</p>
+            <p className="text-xl font-bold text-slate-900">{outstandingInvoices.length}</p>
+          </Card>
+          <Card className="p-4">
+            <p className="text-xs text-slate-500">Total Outstanding Due</p>
+            <p className="text-xl font-bold text-rose-600">{formatINR(totalOutstanding)}</p>
+          </Card>
+        </div>
+      )}
+
+      <DataTable
+        data={tab === "OUTSTANDING" ? outstandingInvoices : invoices}
+        columns={baseColumns}
+      />
+
+      <InvoicePrintModal invoice={printInv} onClose={() => setPrintInv(null)} />
+
+      {/* Sales Return Modal */}
+      <Dialog
+        open={Boolean(returnInv)}
+        onClose={() => setReturnInv(null)}
+        title={`Sales Return — ${returnInv?.invoiceNumber}`}
+      >
+        <div className="space-y-3 text-sm">
+          <p className="text-slate-600">
+            This will issue a Credit Note for{" "}
+            <span className="font-bold">{formatINR(returnInv?.totalAmount)}</span>, restore item
+            stock, and adjust customer balance.
+          </p>
+          <Input
+            placeholder="Reason for return"
+            value={returnReason}
+            onChange={(e) => setReturnReason(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setReturnInv(null)}>
+              Close
+            </Button>
+            <Button variant="danger" onClick={handleFullReturn}>
+              Confirm Credit Note
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Pay Outstanding Modal */}
+      <Dialog
+        open={Boolean(payInv)}
+        onClose={() => setPayInv(null)}
+        title={`Pay Outstanding — ${payInv?.invoiceNumber}`}
+      >
+        {payInv && (
+          <form onSubmit={handlePaySubmit} className="space-y-3 text-xs">
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-200 space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Customer:</span>
+                <span className="font-semibold">{payInv.customerName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Invoice Total:</span>
+                <span>{formatINR(payInv.totalAmount)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Balance Due:</span>
+                <span className="font-bold text-rose-600">{formatINR(payInv.balanceAmount)}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block font-medium">Amount to Pay (₹)</label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={payInv.balanceAmount}
+                  step="any"
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(Number(e.target.value))}
+                  required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">Payment Mode</label>
+                <Select value={payMode} onChange={(e) => setPayMode(e.target.value)}>
+                  <option value="CASH">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="CARD">Card</option>
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="CHEQUE">Cheque</option>
+                </Select>
+              </div>
+            </div>
+
+            <Input
+              placeholder="UTR / Reference / Cheque No. (Optional)"
+              value={payRef}
+              onChange={(e) => setPayRef(e.target.value)}
+            />
+            <Input
+              placeholder="Notes"
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+            />
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setPayInv(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={paying}>
+                {paying ? "Recording..." : "Record Payment & Get Receipt"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* Payment Receipt Modal with PDF Print & WhatsApp Share */}
+      <Dialog
+        open={Boolean(receiptData)}
+        onClose={() => setReceiptData(null)}
+        title={`Payment Receipt — ${receiptData?.payment?.receiptNumber}`}
+      >
+        {receiptData && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border border-slate-300 p-4 space-y-2">
+              <div className="border-b pb-2 text-center">
+                <p className="font-bold text-base text-slate-900">{shop?.name || "NovationBilling"}</p>
+                <p className="text-xs text-slate-500">Official Payment Receipt</p>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500">Receipt #:</span>
+                <span className="font-bold">{receiptData.payment.receiptNumber}</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500">Against Invoice:</span>
+                <span className="font-semibold">{receiptData.invoice.invoiceNumber}</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500">Date:</span>
+                <span>{formatDate(receiptData.payment.paymentDate)}</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500">Customer:</span>
+                <span className="font-semibold">{receiptData.invoice.customerName}</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500">Payment Mode:</span>
+                <span>{receiptData.payment.mode}</span>
+              </div>
+              <div className="flex justify-between border-t pt-2 text-base font-bold text-emerald-700">
+                <span>Amount Received:</span>
+                <span>{formatINR(receiptData.payment.amount)}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 no-print">
+              <Button variant="outline" onClick={() => window.print()}>
+                <FileDown className="h-4 w-4" /> Save PDF / Print
+              </Button>
+              <a
+                href={getReceiptWhatsAppLink(receiptData.payment, receiptData.invoice)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-4 w-4" /> Send on WhatsApp
+              </a>
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </div>
+  );
+}
