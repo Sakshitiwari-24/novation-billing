@@ -284,7 +284,8 @@ export function ProductItemsTable({
                       min={0.01}
                       step="any"
                       placeholder="Qty."
-                      value={row.quantity}
+                      value={row.quantity || ""}
+                      onFocus={(e) => e.target.select()}
                       onChange={(e) => {
                         const raw = Number(e.target.value);
                         const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
@@ -329,7 +330,8 @@ export function ProductItemsTable({
                       min={0}
                       step="any"
                       placeholder="Price"
-                      value={row.rate}
+                      value={row.rate || ""}
+                      onFocus={(e) => e.target.select()}
                       onChange={(e) => {
                         const raw = Number(e.target.value);
                         const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
@@ -345,7 +347,9 @@ export function ProductItemsTable({
                       type="number"
                       min={0}
                       step="any"
-                      value={row.discountValue}
+                      placeholder="0"
+                      value={row.discountValue || ""}
+                      onFocus={(e) => e.target.select()}
                       onChange={(e) => {
                         const raw = Number(e.target.value);
                         const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;

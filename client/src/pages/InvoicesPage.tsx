@@ -582,7 +582,7 @@ export function InvoicesPage() {
                   min={1}
                   max={payInv.balanceAmount}
                   step="any"
-                  value={payAmount}
+                  value={payAmount || ""}
                   onChange={(e) => setPayAmount(Number(e.target.value))}
                   required
                 />

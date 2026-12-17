@@ -258,7 +258,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Invoice Prefix (e.g. NI or INV)</label>
                 <Input
-                  value={shopForm.invoicePrefix || "INV"}
+                  value={shopForm.invoicePrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, invoicePrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
@@ -266,7 +266,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Payment Receipt Prefix (e.g. RCP)</label>
                 <Input
-                  value={shopForm.receiptPrefix || "RCP"}
+                  value={shopForm.receiptPrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, receiptPrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
@@ -274,7 +274,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Delivery Challan Prefix (e.g. DC)</label>
                 <Input
-                  value={shopForm.challanPrefix || "DC"}
+                  value={shopForm.challanPrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, challanPrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
@@ -282,7 +282,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Credit Note Prefix (e.g. CN)</label>
                 <Input
-                  value={shopForm.creditNotePrefix || "CN"}
+                  value={shopForm.creditNotePrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, creditNotePrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
@@ -290,7 +290,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Purchase Bill Prefix (e.g. PUR)</label>
                 <Input
-                  value={shopForm.purchasePrefix || "PUR"}
+                  value={shopForm.purchasePrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, purchasePrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
@@ -298,7 +298,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Purchase Order Prefix (e.g. PO)</label>
                 <Input
-                  value={shopForm.poPrefix || "PO"}
+                  value={shopForm.poPrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, poPrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
@@ -306,7 +306,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Debit Note Prefix (e.g. DN)</label>
                 <Input
-                  value={shopForm.debitNotePrefix || "DN"}
+                  value={shopForm.debitNotePrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, debitNotePrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
@@ -314,7 +314,7 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Quotation Prefix (e.g. QUO)</label>
                 <Input
-                  value={shopForm.quotationPrefix || "QUO"}
+                  value={shopForm.quotationPrefix ?? ""}
                   onChange={(e) => setShopForm({ ...shopForm, quotationPrefix: e.target.value.toUpperCase() })}
                   disabled={!isAdmin}
                 />
