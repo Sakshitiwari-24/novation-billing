@@ -128,7 +128,20 @@ router.get("/", requireAuth, async (req, res) => {
       include: {
         customer: true,
         createdBy: { select: { id: true, name: true } },
-        items: true,
+        payments: { select: { mode: true } },
+        items: {
+          include: {
+            item: {
+              select: {
+                barcode: true,
+                sku: true,
+                purchasePrice: true,
+                category: { select: { name: true } },
+                brand: { select: { name: true } },
+              },
+            },
+          },
+        },
       },
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * limit,
@@ -914,15 +927,52 @@ router.post(
   async (req, res) => {
     const { id } = req.params as { id: string };
     const { reason, items } = req.body as z.infer<typeof returnSchema>;
+    const orgId = req.user!.organizationId;
     const original = await prisma.invoice.findFirst({
-      where: { id, organizationId: req.user!.organizationId },
+      where: { id, organizationId: orgId },
+      include: { items: true },
     });
     if (!original) {
       res.status(404).json({ error: "Original invoice not found" });
       return;
     }
+    if (original.status === "CANCELLED" || original.status === "HELD" || original.invoiceType === "CREDIT_NOTE") {
+      res.status(400).json({ error: "Cannot process sales return for cancelled, held, or credit note documents" });
+      return;
+    }
 
-    const orgId = req.user!.organizationId;
+    // Track already returned quantities per itemId on this invoice
+    const previousReturns = await prisma.invoice.findMany({
+      where: { organizationId: orgId, originalInvoiceId: original.id, status: { not: "CANCELLED" } },
+      include: { items: true },
+    });
+    const soldMap = new Map<string, number>();
+    for (const origItem of original.items) {
+      soldMap.set(origItem.itemId, (soldMap.get(origItem.itemId) || 0) + origItem.quantity * origItem.conversionFactor);
+    }
+    const returnedMap = new Map<string, number>();
+    for (const prev of previousReturns) {
+      for (const prevItem of prev.items) {
+        returnedMap.set(prevItem.itemId, (returnedMap.get(prevItem.itemId) || 0) + prevItem.quantity * prevItem.conversionFactor);
+      }
+    }
+    for (const line of items) {
+      const soldQty = soldMap.get(line.itemId) || 0;
+      const alreadyReturned = returnedMap.get(line.itemId) || 0;
+      const requestedBase = line.quantity * line.conversionFactor;
+      if (soldQty <= 0) {
+        res.status(400).json({ error: `Item "${line.itemName}" was not part of the original invoice` });
+        return;
+      }
+      if (alreadyReturned + requestedBase > soldQty + 1e-6) {
+        res.status(400).json({
+          error: `Return quantity for "${line.itemName}" exceeds remaining returnable quantity`,
+        });
+        return;
+      }
+      returnedMap.set(line.itemId, alreadyReturned + requestedBase);
+    }
+
     const shop = await prisma.shopProfile.findUniqueOrThrow({ where: { id: orgId } });
     let taxableAmount = 0;
     let cgstAmount = 0;
@@ -1002,6 +1052,7 @@ router.post(
         });
         await tx.stockMovement.create({
           data: {
+            organizationId: orgId,
             itemId: line.itemId,
             variantId: line.variantId,
             type: "SALE_RETURN",

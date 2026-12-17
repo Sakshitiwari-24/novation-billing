@@ -1,0 +1,120 @@
+import type { UserRole } from "../middleware/auth";
+
+export type Permission =
+  | "BILLING_CREATE"
+  | "BILLING_EDIT"
+  | "BILLING_CANCEL"
+  | "BILLING_RETURN"
+  | "INVENTORY_VIEW"
+  | "INVENTORY_MANAGE"
+  | "INVENTORY_IMPORT"
+  | "PARTIES_VIEW"
+  | "PARTIES_MANAGE"
+  | "PARTIES_IMPORT"
+  | "PURCHASE_MANAGE"
+  | "PAYMENTS_MANAGE"
+  | "ACCOUNTS_MANAGE"
+  | "REPORTS_VIEW"
+  | "REPORTS_EXPORT"
+  | "SETTINGS_MANAGE"
+  | "USERS_MANAGE"
+  | "AUDIT_VIEW";
+
+const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
+  SUPER_ADMIN: [
+    "BILLING_CREATE",
+    "BILLING_EDIT",
+    "BILLING_CANCEL",
+    "BILLING_RETURN",
+    "INVENTORY_VIEW",
+    "INVENTORY_MANAGE",
+    "INVENTORY_IMPORT",
+    "PARTIES_VIEW",
+    "PARTIES_MANAGE",
+    "PARTIES_IMPORT",
+    "PURCHASE_MANAGE",
+    "PAYMENTS_MANAGE",
+    "ACCOUNTS_MANAGE",
+    "REPORTS_VIEW",
+    "REPORTS_EXPORT",
+    "SETTINGS_MANAGE",
+    "USERS_MANAGE",
+    "AUDIT_VIEW",
+  ],
+  ADMIN: [
+    "BILLING_CREATE",
+    "BILLING_EDIT",
+    "BILLING_CANCEL",
+    "BILLING_RETURN",
+    "INVENTORY_VIEW",
+    "INVENTORY_MANAGE",
+    "INVENTORY_IMPORT",
+    "PARTIES_VIEW",
+    "PARTIES_MANAGE",
+    "PARTIES_IMPORT",
+    "PURCHASE_MANAGE",
+    "PAYMENTS_MANAGE",
+    "ACCOUNTS_MANAGE",
+    "REPORTS_VIEW",
+    "REPORTS_EXPORT",
+    "SETTINGS_MANAGE",
+    "USERS_MANAGE",
+    "AUDIT_VIEW",
+  ],
+  MANAGER: [
+    "BILLING_CREATE",
+    "BILLING_EDIT",
+    "BILLING_CANCEL",
+    "BILLING_RETURN",
+    "INVENTORY_VIEW",
+    "INVENTORY_MANAGE",
+    "INVENTORY_IMPORT",
+    "PARTIES_VIEW",
+    "PARTIES_MANAGE",
+    "PARTIES_IMPORT",
+    "PURCHASE_MANAGE",
+    "PAYMENTS_MANAGE",
+    "ACCOUNTS_MANAGE",
+    "REPORTS_VIEW",
+    "REPORTS_EXPORT",
+    "AUDIT_VIEW",
+  ],
+  CASHIER: [
+    "BILLING_CREATE",
+    "BILLING_RETURN",
+    "INVENTORY_VIEW",
+    "PARTIES_VIEW",
+    "PARTIES_MANAGE",
+    "PAYMENTS_MANAGE",
+  ],
+  INVENTORY_MANAGER: [
+    "INVENTORY_VIEW",
+    "INVENTORY_MANAGE",
+    "INVENTORY_IMPORT",
+    "PARTIES_VIEW",
+    "PURCHASE_MANAGE",
+    "REPORTS_VIEW",
+  ],
+  ACCOUNTANT: [
+    "INVENTORY_VIEW",
+    "PARTIES_VIEW",
+    "PAYMENTS_MANAGE",
+    "ACCOUNTS_MANAGE",
+    "REPORTS_VIEW",
+    "REPORTS_EXPORT",
+    "AUDIT_VIEW",
+  ],
+  AUDITOR: [
+    "INVENTORY_VIEW",
+    "PARTIES_VIEW",
+    "REPORTS_VIEW",
+    "REPORTS_EXPORT",
+    "AUDIT_VIEW",
+  ],
+};
+
+export function hasPermission(role: UserRole | string | undefined, perm: Permission): boolean {
+  if (!role) return false;
+  const list = ROLE_PERMISSIONS[role as UserRole];
+  return Array.isArray(list) && list.includes(perm);
+}

@@ -369,17 +369,76 @@ router.put(
       return;
     }
     const { chequeStatus } = req.body;
-    const payment = await prisma.payment.update({
-      where: { id },
-      data: { chequeStatus },
+    const wasBounced = existing.chequeStatus === "BOUNCED";
+    const willBeBounced = chequeStatus === "BOUNCED";
+
+    const payment = await prisma.$transaction(async (tx) => {
+      const updated = await tx.payment.update({
+        where: { id },
+        data: { chequeStatus },
+      });
+
+      if (!wasBounced && willBeBounced) {
+        // Reverse payment effects when cheque bounces
+        if (existing.partyType === "CUSTOMER") {
+          if (existing.invoiceId) {
+            const inv = await tx.invoice.findFirst({ where: { id: existing.invoiceId, organizationId: orgId } });
+            if (inv) {
+              const newPaid = Math.max(0, round2(inv.paidAmount - existing.amount));
+              const newBal = round2(inv.totalAmount - newPaid);
+              await tx.invoice.update({
+                where: { id: inv.id },
+                data: {
+                  paidAmount: newPaid,
+                  balanceAmount: newBal,
+                  status: newPaid <= 0 ? "ISSUED" : newBal <= 0 ? "PAID" : "PARTIAL",
+                },
+              });
+            }
+          }
+          if (existing.customerId) {
+            await tx.customer.update({
+              where: { id: existing.customerId },
+              data: { currentBalance: { increment: existing.amount } },
+            });
+          }
+        } else if (existing.partyType === "VENDOR") {
+          if (existing.purchaseId) {
+            const pur = await tx.purchase.findFirst({ where: { id: existing.purchaseId, organizationId: orgId } });
+            if (pur) {
+              const newPaid = Math.max(0, round2(pur.paidAmount - existing.amount));
+              const newBal = round2(pur.totalAmount - newPaid);
+              await tx.purchase.update({
+                where: { id: pur.id },
+                data: {
+                  paidAmount: newPaid,
+                  balanceAmount: newBal,
+                  status: newBal <= 0 ? "PAID" : newPaid > 0 ? "PARTIAL" : "RECEIVED",
+                },
+              });
+            }
+          }
+          if (existing.vendorId) {
+            await tx.vendor.update({
+              where: { id: existing.vendorId },
+              data: { currentBalance: { increment: existing.amount } },
+            });
+          }
+        }
+      }
+
+      return updated;
     });
+
     await logAudit({
+      organizationId: orgId,
       userId: req.user!.id,
       userName: req.user!.name,
       action: "UPDATE",
       entity: "PAYMENT",
       entityId: payment.id,
-      details: { chequeStatus },
+      correlationId: req.correlationId,
+      details: { chequeStatus, previousStatus: existing.chequeStatus },
     });
     res.json({ payment });
   }

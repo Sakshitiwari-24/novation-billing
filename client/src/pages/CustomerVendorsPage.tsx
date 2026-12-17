@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Plus, BookOpen, Search, Edit2, Users, Truck, Trash2 } from "lucide-react";
+import { Plus, BookOpen, Search, Edit2, Users, Truck, Trash2, Upload, Download } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
+import { exportPartiesToExcel } from "@/lib/partyExcel";
 import { Button, Input, Badge, Dialog, DataTable } from "@/components/ui";
 import { PartyFormModal } from "@/components/PartyFormModal";
+import { ImportPartiesModal } from "@/components/ImportPartiesModal";
 import type { ColumnDef } from "@tanstack/react-table";
 
 export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultSection?: "CUSTOMERS" | "VENDORS" }) {
@@ -16,6 +18,8 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
   const [search, setSearch] = useState("");
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
@@ -292,6 +296,23 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
     },
   ];
 
+  const handleExportParties = async () => {
+    setExporting(true);
+    try {
+      if (section === "CUSTOMERS") {
+        const res = await api<{ customers: any[] }>("/customers");
+        await exportPartiesToExcel("CUSTOMER", res.customers || customers);
+      } else {
+        const res = await api<{ vendors: any[] }>("/vendors");
+        await exportPartiesToExcel("VENDOR", res.vendors || vendors);
+      }
+    } catch (err: any) {
+      alert(err?.message || "Failed to export records.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Top Section Switcher: Separate Customers & Vendors Sections */}
@@ -330,6 +351,14 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
               onKeyDown={(e) => e.key === "Enter" && load()}
             />
           </div>
+          <Button type="button" variant="outline" onClick={() => setImportModalOpen(true)}>
+            <Upload className="h-3.5 w-3.5 text-indigo-600" />{" "}
+            {section === "CUSTOMERS" ? "Import Customers" : "Import Vendors"}
+          </Button>
+          <Button type="button" variant="outline" onClick={handleExportParties} disabled={exporting}>
+            <Download className="h-3.5 w-3.5 text-emerald-600" />{" "}
+            {exporting ? "Exporting..." : "Export"}
+          </Button>
           <Button
             onClick={() => {
               setEditing(null);
@@ -473,6 +502,14 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
           </div>
         )}
       </Dialog>
+
+      <ImportPartiesModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        kind={section === "CUSTOMERS" ? "CUSTOMER" : "VENDOR"}
+        existingRecords={section === "CUSTOMERS" ? customers : vendors}
+        onImported={load}
+      />
     </div>
   );
 }

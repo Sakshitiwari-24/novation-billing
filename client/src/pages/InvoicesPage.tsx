@@ -16,6 +16,7 @@ import {
 import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
+import { exportSalesInvoiceReportExcel } from "@/lib/invoiceReportExcel";
 import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
 import { InvoicePrintModal, type PrintableInvoice } from "@/components/print/InvoicePrintModal";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -36,6 +37,22 @@ export function InvoicesPage() {
   const [printInv, setPrintInv] = useState<PrintableInvoice | null>(null);
   const [returnInv, setReturnInv] = useState<any | null>(null);
   const [returnReason, setReturnReason] = useState("Customer Return");
+  const [exportingReport, setExportingReport] = useState(false);
+
+  const handleExportReport = async () => {
+    setExportingReport(true);
+    try {
+      const dataToExport = tab === "OUTSTANDING" ? outstandingInvoices : invoices;
+      await exportSalesInvoiceReportExcel(dataToExport, {
+        companyName: shop?.name || "NovationBilling",
+        periodLabel: typeFilter ? `Filtered: ${typeFilter}` : "All Available Records",
+      });
+    } catch (err: any) {
+      alert(err?.message || "Failed to export sales invoice report.");
+    } finally {
+      setExportingReport(false);
+    }
+  };
 
   // Pay Outstanding modal
   const [payInv, setPayInv] = useState<any | null>(null);
@@ -422,6 +439,10 @@ export function InvoicesPage() {
           )}
           <Button variant="outline" onClick={load}>
             Filter
+          </Button>
+          <Button variant="outline" onClick={handleExportReport} disabled={exportingReport}>
+            <FileDown className="h-3.5 w-3.5 text-emerald-600" />{" "}
+            {exportingReport ? "Exporting..." : "Export"}
           </Button>
         </div>
       </div>

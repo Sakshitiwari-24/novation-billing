@@ -293,4 +293,135 @@ router.get("/reports/aging", requireAuth, async (req, res) => {
   res.json({ aging });
 });
 
+const importCustomerRowSchema = z.object({
+  rowNumber: z.number().int().positive().optional(),
+  name: z.string().trim().min(2),
+  contactPerson: z.string().trim().optional().default(""),
+  phone: z.string().trim().optional().default(""),
+  alternateMobile: z.string().trim().optional().default(""),
+  email: z.string().trim().email().optional().or(z.literal("")),
+  gstin: z
+    .string()
+    .trim()
+    .optional()
+    .default("")
+    .refine((v) => isValidGSTIN(v), "Invalid 15-character GSTIN format"),
+  pan: z.string().trim().optional().default(""),
+  registrationType: z.string().trim().optional().default("Unregistered"),
+  address: z.string().trim().optional().default(""),
+  landmark: z.string().trim().optional().default(""),
+  city: z.string().trim().optional().default(""),
+  state: z.string().trim().optional().default("Maharashtra"),
+  country: z.string().trim().optional().default("India"),
+  pincode: z.string().trim().optional().default(""),
+  creditLimit: z.number().min(0).default(0),
+  openingBalance: z.number().default(0),
+  openingBalanceType: z.enum(["Receivable", "Advance"]).default("Receivable"),
+  creditPeriod: z.number().min(0).optional().nullable(),
+  notes: z.string().trim().optional().default(""),
+});
+
+router.post(
+  "/import",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "CASHIER"),
+  validateBody(
+    z.object({
+      fileName: z.string().optional().default("customers.xlsx"),
+      customers: z.array(importCustomerRowSchema).min(1).max(1000),
+    })
+  ),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const fileName = String(req.body.fileName || "customers.xlsx");
+    const rows = req.body.customers as z.infer<typeof importCustomerRowSchema>[];
+
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.customer.findMany({
+        where: { organizationId: orgId, isActive: true },
+        select: { name: true, phone: true, gstin: true },
+      });
+      const existingNames = new Set(existing.map((c) => c.name.trim().toLowerCase()));
+      const existingPhones = new Set(existing.filter((c) => c.phone).map((c) => c.phone.replace(/\D/g, "").slice(-10)));
+      const existingGstins = new Set(existing.filter((c) => c.gstin).map((c) => c.gstin!.trim().toUpperCase()));
+
+      const imported: any[] = [];
+      const failed: { rowNumber?: number; name: string; reason: string }[] = [];
+
+      for (const r of rows) {
+        const nameKey = r.name.toLowerCase();
+        const phoneDigits = r.phone ? r.phone.replace(/\D/g, "").slice(-10) : "";
+        const gstinKey = r.gstin ? r.gstin.toUpperCase() : "";
+
+        if (existingNames.has(nameKey)) {
+          failed.push({ rowNumber: r.rowNumber, name: r.name, reason: `Customer "${r.name}" already exists` });
+          continue;
+        }
+        if (phoneDigits && existingPhones.has(phoneDigits)) {
+          failed.push({ rowNumber: r.rowNumber, name: r.name, reason: `Mobile "${r.phone}" already exists` });
+          continue;
+        }
+        if (gstinKey && existingGstins.has(gstinKey)) {
+          failed.push({ rowNumber: r.rowNumber, name: r.name, reason: `GSTIN "${gstinKey}" already exists` });
+          continue;
+        }
+
+        const signedOpening =
+          r.openingBalanceType === "Advance" ? -Math.abs(r.openingBalance) : Math.abs(r.openingBalance);
+
+        const created = await tx.customer.create({
+          data: {
+            organizationId: orgId,
+            name: r.name,
+            contactPerson: r.contactPerson,
+            phone: r.phone || "",
+            email: r.email || "",
+            gstin: gstinKey,
+            pan: r.pan.toUpperCase(),
+            registrationType: r.registrationType || "Unregistered",
+            address: r.address,
+            landmark: r.landmark,
+            city: r.city,
+            state: r.state || "Maharashtra",
+            country: r.country || "India",
+            pincode: r.pincode,
+            creditLimit: r.creditLimit,
+            openingBalance: signedOpening,
+            currentBalance: signedOpening,
+          },
+        });
+
+        existingNames.add(nameKey);
+        if (phoneDigits) existingPhones.add(phoneDigits);
+        if (gstinKey) existingGstins.add(gstinKey);
+        imported.push(created);
+      }
+
+      return { imported, failed };
+    });
+
+    await logAudit({
+      organizationId: orgId,
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "IMPORT",
+      entity: "CUSTOMER",
+      correlationId: req.correlationId,
+      details: {
+        fileName,
+        totalSubmitted: rows.length,
+        importedCount: result.imported.length,
+        failedCount: result.failed.length,
+      },
+    });
+
+    res.status(201).json({
+      importedCount: result.imported.length,
+      failedCount: result.failed.length,
+      failedRecords: result.failed,
+      customers: result.imported,
+    });
+  }
+);
+
 export default router;

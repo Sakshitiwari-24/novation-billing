@@ -309,4 +309,163 @@ describe("Production Security, Multi-Tenant Isolation, GST & Concurrency Tests",
     assert.equal(restoreRes.sha256, backupRes.sha256);
     fs.unlinkSync(tempRestorePath);
   });
+
+  it("validates bulk imports (inventory, customers, vendors), return quantity limits, and cheque bounce reversals", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const reg = await request("/api/auth/register-firm", {
+      method: "POST",
+      body: {
+        firmName: `Import Test Firm ${suffix}`,
+        phone: "9876509988",
+        address: "10 Market Road",
+        city: "Pune",
+        adminName: "Import Admin",
+        adminEmail: `import_${suffix}@test.in`,
+        password: "StrongPass@123",
+      },
+    });
+    assert.equal(reg.status, 201);
+    const token = reg.data.accessToken as string;
+
+    // 1. Inventory bulk import + duplicate detection
+    const impItem1 = await request("/api/inventory/items/import", {
+      method: "POST",
+      token,
+      body: {
+        fileName: "test_items.xlsx",
+        items: [
+          {
+            rowNumber: 2,
+            name: "Brass Angle Valve",
+            unit: "pcs",
+            sellPrice: 450,
+            category: "Sanitaryware",
+            brand: "Jaquar",
+            productCode: `CODE-${suffix}`,
+            stock: 10,
+            gst: 18,
+          },
+        ],
+      },
+    });
+    assert.equal(impItem1.status, 201);
+    assert.equal(impItem1.data.importedCount, 1);
+    const itemId = impItem1.data.items[0].id as string;
+
+    // Duplicate Product Code must not overwrite
+    const impItemDup = await request("/api/inventory/items/import", {
+      method: "POST",
+      token,
+      body: {
+        fileName: "dup_items.xlsx",
+        items: [
+          {
+            rowNumber: 2,
+            name: "Duplicate Valve",
+            unit: "pcs",
+            sellPrice: 500,
+            productCode: `CODE-${suffix}`,
+            stock: 5,
+            gst: 18,
+          },
+        ],
+      },
+    });
+    assert.equal(impItemDup.status, 201);
+    assert.equal(impItemDup.data.importedCount, 0);
+    assert.equal(impItemDup.data.failedCount, 1);
+
+    // 2. Customer & Vendor bulk import
+    const impCust = await request("/api/customers/import", {
+      method: "POST",
+      token,
+      body: {
+        fileName: "cust.xlsx",
+        customers: [
+          { rowNumber: 2, name: `Bulk Customer ${suffix}`, phone: "9811122233", openingBalance: 0 },
+        ],
+      },
+    });
+    assert.equal(impCust.status, 201);
+    assert.equal(impCust.data.importedCount, 1);
+    const custId = impCust.data.customers[0].id as string;
+
+    const impVend = await request("/api/vendors/import", {
+      method: "POST",
+      token,
+      body: {
+        fileName: "vend.xlsx",
+        vendors: [
+          { rowNumber: 2, name: `Bulk Vendor ${suffix}`, phone: "9822233344", openingBalance: 0 },
+        ],
+      },
+    });
+    assert.equal(impVend.status, 201);
+    assert.equal(impVend.data.importedCount, 1);
+
+    // 3. Create credit invoice for 2 qty, then test sales return over-return guard & cheque bounce reversal
+    const inv = await request("/api/sales", {
+      method: "POST",
+      token,
+      body: {
+        invoiceType: "REGULAR",
+        customerId: custId,
+        customerName: `Bulk Customer ${suffix}`,
+        paidAmount: 0,
+        items: [{ itemId, itemName: "Brass Angle Valve", quantity: 2, rate: 450, gstRate: 18 }],
+      },
+    });
+    assert.equal(inv.status, 201);
+    const invId = inv.data.invoice.id as string;
+
+    // Over-return (3 > 2 sold) must be rejected
+    const overRet = await request(`/api/sales/${invId}/return`, {
+      method: "POST",
+      token,
+      body: {
+        reason: "Damaged",
+        items: [{ itemId, itemName: "Brass Angle Valve", quantity: 3, rate: 450, gstRate: 18 }],
+      },
+    });
+    assert.equal(overRet.status, 400);
+
+    // Valid return of 1 qty succeeds
+    const okRet = await request(`/api/sales/${invId}/return`, {
+      method: "POST",
+      token,
+      body: {
+        reason: "Damaged",
+        items: [{ itemId, itemName: "Brass Angle Valve", quantity: 1, rate: 450, gstRate: 18 }],
+      },
+    });
+    assert.equal(okRet.status, 201);
+
+    // Cheque payment + BOUNCED reversal
+    const pay = await request("/api/accounts/payments", {
+      method: "POST",
+      token,
+      body: {
+        partyType: "CUSTOMER",
+        customerId: custId,
+        invoiceId: invId,
+        amount: 500,
+        mode: "CHEQUE",
+        referenceNo: "CHQ-101",
+      },
+    });
+    assert.equal(pay.status, 201);
+    const payId = pay.data.payment.id as string;
+
+    const bounce = await request(`/api/accounts/payments/${payId}/cheque-status`, {
+      method: "PUT",
+      token,
+      body: { chequeStatus: "BOUNCED" },
+    });
+    assert.equal(bounce.status, 200);
+    assert.equal(bounce.data.payment.chequeStatus, "BOUNCED");
+
+    const invAfterBounce = await request(`/api/sales/${invId}`, { token });
+    assert.equal(invAfterBounce.status, 200);
+    assert.equal(invAfterBounce.data.invoice.paidAmount, 0);
+  });
 });

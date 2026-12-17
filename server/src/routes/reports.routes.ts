@@ -23,10 +23,13 @@ router.get("/dashboard", requireAuth, async (req, res) => {
   const [
     todaySalesAgg,
     monthSalesAgg,
+    todayReturnsAgg,
+    monthReturnsAgg,
     receivablesAgg,
     payablesAgg,
     allItems,
     recentInvoices,
+    recentPayments,
     chartInvoices,
     categoryItems,
   ] = await Promise.all([
@@ -49,6 +52,24 @@ router.get("/dashboard", requireAuth, async (req, res) => {
       },
       _sum: { totalAmount: true },
     }),
+    prisma.invoice.aggregate({
+      where: {
+        organizationId: orgId,
+        invoiceType: "CREDIT_NOTE",
+        status: { notIn: ["CANCELLED", "HELD"] },
+        invoiceDate: { gte: todayStart },
+      },
+      _sum: { totalAmount: true },
+    }),
+    prisma.invoice.aggregate({
+      where: {
+        organizationId: orgId,
+        invoiceType: "CREDIT_NOTE",
+        status: { notIn: ["CANCELLED", "HELD"] },
+        invoiceDate: { gte: monthStart },
+      },
+      _sum: { totalAmount: true },
+    }),
     prisma.customer.aggregate({
       where: { organizationId: orgId, isActive: true, currentBalance: { gt: 0 } },
       _sum: { currentBalance: true },
@@ -61,6 +82,15 @@ router.get("/dashboard", requireAuth, async (req, res) => {
     prisma.invoice.findMany({
       where: { organizationId: orgId, status: { not: "HELD" } },
       orderBy: { createdAt: "desc" },
+      take: 6,
+    }),
+    prisma.payment.findMany({
+      where: { organizationId: orgId, chequeStatus: { not: "BOUNCED" } },
+      include: {
+        customer: { select: { name: true } },
+        vendor: { select: { name: true } },
+      },
+      orderBy: { paymentDate: "desc" },
       take: 6,
     }),
     prisma.invoice.findMany({
@@ -113,9 +143,9 @@ router.get("/dashboard", requireAuth, async (req, res) => {
 
   res.json({
     kpis: {
-      todaySales: todaySalesAgg._sum.totalAmount ?? 0,
+      todaySales: round2((todaySalesAgg._sum.totalAmount ?? 0) - (todayReturnsAgg._sum.totalAmount ?? 0)),
       todayInvoices: todaySalesAgg._count,
-      monthSales: monthSalesAgg._sum.totalAmount ?? 0,
+      monthSales: round2((monthSalesAgg._sum.totalAmount ?? 0) - (monthReturnsAgg._sum.totalAmount ?? 0)),
       totalReceivables: receivablesAgg._sum.currentBalance ?? 0,
       totalPayables: payablesAgg._sum.currentBalance ?? 0,
       lowStockCount: lowStockItems.length,
@@ -123,6 +153,7 @@ router.get("/dashboard", requireAuth, async (req, res) => {
     },
     lowStockItems: lowStockItems.slice(0, 8),
     recentInvoices,
+    recentPayments,
     salesTrend,
     salesByCategory,
   });
