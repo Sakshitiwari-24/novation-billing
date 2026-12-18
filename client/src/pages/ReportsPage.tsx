@@ -36,6 +36,8 @@ type ReportId =
   | "LOW_STOCK_SUMMARY"
   | "STOCK_BY_CATEGORY"
   | "STOCK_BY_BRAND"
+  | "GSTR_1"
+  | "GSTR_2"
   | "GST_SUMMARY"
   | "PURCHASE_REPORT"
   | "PROFIT_LOSS";
@@ -127,6 +129,22 @@ const REPORT_TILES: ReportTile[] = [
     endpoint: "items",
   },
   // GST, Purchase, Finance
+  {
+    id: "GSTR_1",
+    category: "GST",
+    title: "GSTR-1 Report",
+    subtitle: "Outward sales GST register",
+    icon: FileText,
+    endpoint: "gst",
+  },
+  {
+    id: "GSTR_2",
+    category: "GST",
+    title: "GSTR-2 Report",
+    subtitle: "Inward purchase GST register",
+    icon: FileText,
+    endpoint: "gst",
+  },
   {
     id: "GST_SUMMARY",
     category: "GST",
@@ -381,8 +399,48 @@ export function ReportsPage() {
         }));
       case "PROFIT_LOSS":
         return data.itemMargins || [];
+      case "GSTR_1":
+        return (data.gstr1?.records || []).map((r: any) => ({
+          "#": r.srNo,
+          "Invoice No.": r.invoiceNo,
+          "Sales Date": formatDate(r.salesDate),
+          "Customer Name": r.customerName,
+          "GST Number": r.gstNumber,
+          Rate: r.taxableAmount,
+          "Discount Amount": r.discountAmount,
+          GST: r.gstAmount,
+          CGST: r.cgstAmount,
+          SGST: r.sgstAmount,
+          IGST: r.igstAmount,
+          "Round Off": r.roundOff,
+          "Invoice Total": r.invoiceTotal,
+        }));
+      case "GSTR_2":
+        return (data.gstr2?.records || []).map((r: any) => ({
+          "#": r.srNo,
+          "Invoice No.": r.invoiceNo,
+          "Purchase Date": formatDate(r.purchaseDate),
+          "Supplier Name": r.supplierName,
+          "GST Number": r.gstNumber,
+          Rate: r.taxableAmount,
+          "Discount Amount": r.discountAmount,
+          GST: r.gstAmount,
+          CGST: r.cgstAmount,
+          SGST: r.sgstAmount,
+          IGST: r.igstAmount,
+          "Round Off": r.roundOff,
+          "Invoice Total": r.invoiceTotal,
+        }));
       case "GST_SUMMARY":
-        return data.gstr1?.hsnSummary || [];
+        return (data.gstr1?.hsnSummary || []).map((h: any) => ({
+          "HSN/SAC": h.hsnCode,
+          Qty: h.qty,
+          Taxable: h.taxableValue,
+          CGST: h.cgst,
+          SGST: h.sgst,
+          IGST: h.igst,
+          "Total Tax": h.totalTax,
+        }));
     }
   };
 
@@ -978,12 +1036,234 @@ export function ReportsPage() {
             ]}
           />
         </div>
+      ) : activeReport.id === "GSTR_1" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Outward Invoices</p>
+              <p className="text-lg font-bold text-slate-900">
+                {(data.gstr1?.records || []).length}
+              </p>
+              <p className="text-[11px] text-slate-400">
+                B2B: {data.gstr1?.b2bCount || 0} • B2C: {data.gstr1?.b2cCount || 0}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Taxable Value</p>
+              <p className="text-lg font-bold text-slate-900">
+                {formatINR((data.gstr1?.b2bTaxable || 0) + (data.gstr1?.b2cTaxable || 0))}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Total Output GST</p>
+              <p className="text-lg font-bold text-indigo-700">
+                {formatINR(data.gstr1?.outputTax)}
+              </p>
+              <p className="text-[11px] text-slate-400">
+                CGST {formatINR(data.gstr1?.outputCgst)} • SGST {formatINR(data.gstr1?.outputSgst)} • IGST{" "}
+                {formatINR(data.gstr1?.outputIgst)}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Total Invoice Value</p>
+              <p className="text-lg font-bold text-emerald-700">
+                {formatINR(
+                  (data.gstr1?.records || []).reduce(
+                    (s: number, r: any) => s + Number(r.invoiceTotal || 0),
+                    0
+                  )
+                )}
+              </p>
+            </Card>
+          </div>
+          <Card className="overflow-hidden border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-800">Records Table</h3>
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                  {(data.gstr1?.records || []).length} records
+                </span>
+              </div>
+            </div>
+            <div className="p-3">
+              <DataTable
+                data={data.gstr1?.records || []}
+                columns={[
+                  { accessorKey: "srNo", header: "#" },
+                  {
+                    accessorKey: "invoiceNo",
+                    header: "Invoice No.",
+                    cell: ({ row }) => (
+                      <span className="font-semibold text-slate-900">{row.original.invoiceNo}</span>
+                    ),
+                  },
+                  {
+                    accessorKey: "salesDate",
+                    header: "Sales Date",
+                    cell: ({ row }) => formatDate(row.original.salesDate),
+                  },
+                  { accessorKey: "customerName", header: "Customer Name" },
+                  { accessorKey: "gstNumber", header: "GST Number" },
+                  {
+                    accessorKey: "taxableAmount",
+                    header: "Taxable Rate",
+                    cell: ({ row }) => formatINR(row.original.taxableAmount),
+                  },
+                  {
+                    accessorKey: "discountAmount",
+                    header: "Discount Amount",
+                    cell: ({ row }) => formatINR(row.original.discountAmount),
+                  },
+                  {
+                    accessorKey: "gstAmount",
+                    header: "GST",
+                    cell: ({ row }) => formatINR(row.original.gstAmount),
+                  },
+                  {
+                    accessorKey: "cgstAmount",
+                    header: "CGST",
+                    cell: ({ row }) => formatINR(row.original.cgstAmount),
+                  },
+                  {
+                    accessorKey: "sgstAmount",
+                    header: "SGST",
+                    cell: ({ row }) => formatINR(row.original.sgstAmount),
+                  },
+                  {
+                    accessorKey: "igstAmount",
+                    header: "IGST",
+                    cell: ({ row }) => formatINR(row.original.igstAmount),
+                  },
+                  {
+                    accessorKey: "roundOff",
+                    header: "Round Off",
+                    cell: ({ row }) => formatINR(row.original.roundOff),
+                  },
+                  {
+                    accessorKey: "invoiceTotal",
+                    header: "Invoice Total",
+                    cell: ({ row }) => (
+                      <span className="font-semibold text-slate-900">
+                        {formatINR(row.original.invoiceTotal)}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          </Card>
+        </div>
+      ) : activeReport.id === "GSTR_2" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Inward Purchase Bills</p>
+              <p className="text-lg font-bold text-slate-900">
+                {(data.gstr2?.records || []).length}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Taxable Value</p>
+              <p className="text-lg font-bold text-slate-900">
+                {formatINR(data.gstr2?.totalTaxable)}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Total Input Tax Credit (GST)</p>
+              <p className="text-lg font-bold text-emerald-700">
+                {formatINR(data.gstr2?.totalGst)}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Total Purchase Value</p>
+              <p className="text-lg font-bold text-indigo-700">
+                {formatINR(data.gstr2?.totalAmount)}
+              </p>
+            </Card>
+          </div>
+          <Card className="overflow-hidden border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-800">Records Table</h3>
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                  {(data.gstr2?.records || []).length} records
+                </span>
+              </div>
+            </div>
+            <div className="p-3">
+              <DataTable
+                data={data.gstr2?.records || []}
+                columns={[
+                  { accessorKey: "srNo", header: "#" },
+                  {
+                    accessorKey: "invoiceNo",
+                    header: "Invoice No.",
+                    cell: ({ row }) => (
+                      <span className="font-semibold text-slate-900">{row.original.invoiceNo}</span>
+                    ),
+                  },
+                  {
+                    accessorKey: "purchaseDate",
+                    header: "Purchase Date",
+                    cell: ({ row }) => formatDate(row.original.purchaseDate),
+                  },
+                  { accessorKey: "supplierName", header: "Supplier Name" },
+                  { accessorKey: "gstNumber", header: "GST Number" },
+                  {
+                    accessorKey: "taxableAmount",
+                    header: "Taxable Rate",
+                    cell: ({ row }) => formatINR(row.original.taxableAmount),
+                  },
+                  {
+                    accessorKey: "discountAmount",
+                    header: "Discount Amount",
+                    cell: ({ row }) => formatINR(row.original.discountAmount),
+                  },
+                  {
+                    accessorKey: "gstAmount",
+                    header: "GST",
+                    cell: ({ row }) => formatINR(row.original.gstAmount),
+                  },
+                  {
+                    accessorKey: "cgstAmount",
+                    header: "CGST",
+                    cell: ({ row }) => formatINR(row.original.cgstAmount),
+                  },
+                  {
+                    accessorKey: "sgstAmount",
+                    header: "SGST",
+                    cell: ({ row }) => formatINR(row.original.sgstAmount),
+                  },
+                  {
+                    accessorKey: "igstAmount",
+                    header: "IGST",
+                    cell: ({ row }) => formatINR(row.original.igstAmount),
+                  },
+                  {
+                    accessorKey: "roundOff",
+                    header: "Round Off",
+                    cell: ({ row }) => formatINR(row.original.roundOff),
+                  },
+                  {
+                    accessorKey: "invoiceTotal",
+                    header: "Invoice Total",
+                    cell: ({ row }) => (
+                      <span className="font-semibold text-slate-900">
+                        {formatINR(row.original.invoiceTotal)}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          </Card>
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Card className="p-4">
               <p className="text-xs text-slate-500">Output GST (Sales)</p>
-              <p className="text-lg font-bold">{formatINR(data.gstr1?.outputTotalTax)}</p>
+              <p className="text-lg font-bold">{formatINR(data.gstr1?.outputTax)}</p>
               <p className="text-[11px] text-slate-400">
                 CGST {formatINR(data.gstr1?.outputCgst)} • SGST {formatINR(data.gstr1?.outputSgst)} • IGST{" "}
                 {formatINR(data.gstr1?.outputIgst)}
@@ -992,44 +1272,62 @@ export function ReportsPage() {
             <Card className="p-4">
               <p className="text-xs text-slate-500">Input Tax Credit (Purchases)</p>
               <p className="text-lg font-bold text-emerald-700">
-                {formatINR(data.gstr3b?.inputTaxCredit)}
+                {formatINR(data.itc?.inputTaxCredit)}
               </p>
             </Card>
             <Card className="p-4">
               <p className="text-xs text-slate-500">Net GST Payable</p>
               <p className="text-lg font-bold text-indigo-700">
-                {formatINR(data.gstr3b?.netGstPayable)}
+                {formatINR(data.itc?.netGstPayable)}
               </p>
             </Card>
           </div>
-          <DataTable
-            data={data.gstr1?.hsnSummary || []}
-            columns={[
-              { accessorKey: "hsn", header: "HSN/SAC" },
-              { accessorKey: "gstRate", header: "GST %" },
-              { accessorKey: "qty", header: "Qty" },
-              {
-                accessorKey: "taxable",
-                header: "Taxable",
-                cell: ({ row }) => formatINR(row.original.taxable),
-              },
-              {
-                accessorKey: "cgst",
-                header: "CGST",
-                cell: ({ row }) => formatINR(row.original.cgst),
-              },
-              {
-                accessorKey: "sgst",
-                header: "SGST",
-                cell: ({ row }) => formatINR(row.original.sgst),
-              },
-              {
-                accessorKey: "igst",
-                header: "IGST",
-                cell: ({ row }) => formatINR(row.original.igst),
-              },
-            ]}
-          />
+          <Card className="overflow-hidden border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-800">HSN / SAC Summary Table</h3>
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                  {(data.gstr1?.hsnSummary || []).length} HSN codes
+                </span>
+              </div>
+            </div>
+            <div className="p-3">
+              <DataTable
+                data={data.gstr1?.hsnSummary || []}
+                columns={[
+                  { accessorKey: "hsnCode", header: "HSN/SAC" },
+                  { accessorKey: "qty", header: "Qty" },
+                  {
+                    accessorKey: "taxableValue",
+                    header: "Taxable Value",
+                    cell: ({ row }) => formatINR(row.original.taxableValue),
+                  },
+                  {
+                    accessorKey: "cgst",
+                    header: "CGST",
+                    cell: ({ row }) => formatINR(row.original.cgst),
+                  },
+                  {
+                    accessorKey: "sgst",
+                    header: "SGST",
+                    cell: ({ row }) => formatINR(row.original.sgst),
+                  },
+                  {
+                    accessorKey: "igst",
+                    header: "IGST",
+                    cell: ({ row }) => formatINR(row.original.igst),
+                  },
+                  {
+                    accessorKey: "totalTax",
+                    header: "Total Tax",
+                    cell: ({ row }) => (
+                      <span className="font-semibold">{formatINR(row.original.totalTax)}</span>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          </Card>
         </div>
       )}
     </div>

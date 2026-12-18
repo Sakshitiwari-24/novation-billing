@@ -482,6 +482,10 @@ router.get("/gst", requireAuth, async (req, res) => {
         status: { not: "CANCELLED" },
         ...(range ? { purchaseDate: range } : {}),
       },
+      include: {
+        vendor: { select: { name: true, gstin: true } },
+      },
+      orderBy: { purchaseDate: "desc" },
     }),
   ]);
 
@@ -532,6 +536,40 @@ router.get("/gst", requireAuth, async (req, res) => {
     purchases.reduce((s, p) => s + p.cgstAmount + p.sgstAmount + p.igstAmount, 0)
   );
 
+  const gstr1Records = invoices.map((inv, idx) => ({
+    srNo: idx + 1,
+    id: inv.id,
+    invoiceNo: inv.invoiceNumber,
+    salesDate: inv.invoiceDate,
+    customerName: inv.customerName,
+    gstNumber: inv.customerGstin || "-",
+    taxableAmount: round2(inv.taxableAmount),
+    discountAmount: round2(inv.discountAmount),
+    gstAmount: round2(inv.cgstAmount + inv.sgstAmount + inv.igstAmount),
+    cgstAmount: round2(inv.cgstAmount),
+    sgstAmount: round2(inv.sgstAmount),
+    igstAmount: round2(inv.igstAmount),
+    roundOff: round2(inv.roundOff),
+    invoiceTotal: round2(inv.totalAmount),
+  }));
+
+  const gstr2Records = purchases.map((p, idx) => ({
+    srNo: idx + 1,
+    id: p.id,
+    invoiceNo: p.vendorBillNo || p.purchaseNumber,
+    purchaseDate: p.purchaseDate,
+    supplierName: p.vendor?.name || "-",
+    gstNumber: p.vendor?.gstin || "-",
+    taxableAmount: round2(p.taxableAmount),
+    discountAmount: round2(p.discountAmount),
+    gstAmount: round2(p.cgstAmount + p.sgstAmount + p.igstAmount),
+    cgstAmount: round2(p.cgstAmount),
+    sgstAmount: round2(p.sgstAmount),
+    igstAmount: round2(p.igstAmount),
+    roundOff: round2(p.roundOff),
+    invoiceTotal: round2(p.totalAmount),
+  }));
+
   res.json({
     gstr1: {
       b2bCount: b2b.length,
@@ -544,6 +582,13 @@ router.get("/gst", requireAuth, async (req, res) => {
       outputTax,
       hsnSummary: Object.values(hsnMap),
       b2bInvoices: b2b,
+      records: gstr1Records,
+    },
+    gstr2: {
+      records: gstr2Records,
+      totalTaxable: round2(purchases.reduce((s, p) => s + p.taxableAmount, 0)),
+      totalGst: inputTaxCredit,
+      totalAmount: round2(purchases.reduce((s, p) => s + p.totalAmount, 0)),
     },
     itc: {
       purchaseCount: purchases.length,
