@@ -27,6 +27,8 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
 
   const [payments, setPayments] = useState<any[]>([]);
   const [parties, setParties] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState("");
   const [search, setSearch] = useState("");
   const [modeFilter, setModeFilter] = useState("");
   const [fromDate, setFromDate] = useState("");
@@ -171,14 +173,16 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
     if (fromDate) params.set("from", fromDate);
     if (toDate) params.set("to", toDate);
 
-    const [payRes, partyRes] = await Promise.all([
+    const [payRes, partyRes, accRes] = await Promise.all([
       api<{ payments: any[] }>(`/accounts/payments?${params.toString()}`),
       isPaymentIn
         ? api<{ customers: any[] }>("/customers")
         : api<{ vendors: any[] }>("/vendors"),
+      api<{ accounts: any[] }>("/accounts/list").catch(() => ({ accounts: [] })),
     ]);
     setPayments(payRes.payments);
     setParties(isPaymentIn ? (partyRes as any).customers : (partyRes as any).vendors);
+    setAccounts(accRes.accounts || []);
   };
 
   useEffect(() => {
@@ -259,10 +263,12 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
           chequeBank: payMode === "CHEQUE" ? chequeBank : null,
           referenceNo: referenceNo || null,
           notes: notes || null,
+          accountId: selectedAccountId || null,
         }),
       });
       setDrawerOpen(false);
       setSelectedPartyId("");
+      setSelectedAccountId("");
       setBillPayMap({});
       setOnAccountAmount("");
       setReferenceNo("");
@@ -292,6 +298,15 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
       accessorKey: "mode",
       header: "Mode",
       cell: ({ row }) => <Badge variant="info">{row.original.mode}</Badge>,
+    },
+    {
+      accessorKey: "accountName",
+      header: "Bank / Account",
+      cell: ({ row }) => (
+        <span className="text-xs font-medium text-indigo-700">
+          {row.original.accountName || "-"}
+        </span>
+      ),
     },
     {
       accessorKey: "amount",
@@ -450,6 +465,23 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
                     <option value="CARD">Card</option>
                     <option value="BANK_TRANSFER">Bank Transfer</option>
                     <option value="CHEQUE">Cheque</option>
+                  </Select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block font-medium text-slate-700">
+                    Bank / Cash Account (Optional)
+                  </label>
+                  <Select
+                    value={selectedAccountId}
+                    onChange={(e) => setSelectedAccountId(e.target.value)}
+                  >
+                    <option value="">-- Select Bank / Cash Account --</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.accountName} ({a.accountNumber}) — Bal: {formatINR(a.balance)}
+                      </option>
+                    ))}
                   </Select>
                 </div>
               </div>

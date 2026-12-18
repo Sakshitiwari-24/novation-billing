@@ -134,6 +134,7 @@ const paymentSchema = z.object({
   chequeDate: z.string().optional().nullable(),
   referenceNo: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
+  accountId: z.string().optional().nullable(),
   paymentDate: z.string().optional().nullable(),
 });
 
@@ -194,6 +195,12 @@ router.post(
       create: { id: orgId },
     });
 
+    const linkedAccount = body.accountId
+      ? await prisma.financialAccount.findFirst({
+          where: { id: body.accountId, organizationId: orgId },
+        })
+      : null;
+
     const payment = await withRetry(() =>
       prisma.$transaction(async (tx) => {
         const receiptNumber = await nextDocumentNumber(tx, shop.receiptPrefix, orgId);
@@ -218,11 +225,25 @@ router.post(
           chequeStatus: body.mode === "CHEQUE" ? "PENDING" : null,
           referenceNo: body.referenceNo || null,
           notes: body.notes || null,
+          accountId: linkedAccount?.id || null,
+          accountName: linkedAccount?.accountName || null,
           paymentDate: body.paymentDate ? new Date(body.paymentDate) : new Date(),
           createdById: req.user!.id,
         },
         include: { customer: true, vendor: true },
       });
+
+      if (linkedAccount) {
+        await tx.financialAccount.update({
+          where: { id: linkedAccount.id },
+          data: {
+            balance:
+              direction === "IN"
+                ? { increment: body.amount }
+                : { decrement: body.amount },
+          },
+        });
+      }
 
       if (body.partyType === "CUSTOMER" && body.customerId) {
         await tx.customer.update({

@@ -169,7 +169,7 @@ router.get("/:id/ledger", requireAuth, async (req, res) => {
       organizationId: orgId,
       customerId: id,
       status: { notIn: ["CANCELLED", "HELD"] },
-      invoiceType: { in: ["CASH", "CREDIT", "CREDIT_NOTE"] },
+      invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT", "CREDIT_NOTE"] },
     },
     orderBy: { invoiceDate: "asc" },
   });

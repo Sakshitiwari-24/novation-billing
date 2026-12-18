@@ -32,6 +32,9 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
     type: "CUSTOMER" | "VENDOR";
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerError, setLedgerError] = useState("");
   const [ledgerData, setLedgerData] = useState<{
     title: string;
     balanceLabel: string;
@@ -93,40 +96,62 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
   };
 
   const openCustomerLedger = async (cust: any) => {
-    const res = await api<any>(`/customers/${cust.id}/ledger`);
-    setLedgerData({
-      title: `Customer Ledger — ${res.customer.name}`,
-      balanceLabel: "Closing Receivable Balance",
-      balance: res.closingBalance,
-      party: {
-        name: res.customer.name,
-        gstin: res.customer.gstin || cust.gstin,
-        address: res.customer.address || cust.address,
-        city: res.customer.city || cust.city,
-        state: res.customer.state || cust.state,
-        phone: res.customer.phone || cust.phone,
-      },
-      rows: res.ledger,
-    });
+    const custId = cust.id || cust.customerId;
+    setLedgerOpen(true);
+    setLedgerLoading(true);
+    setLedgerError("");
+    setLedgerData(null);
+    try {
+      const res = await api<any>(`/customers/${custId}/ledger`);
+      setLedgerData({
+        title: `Customer Ledger — ${res.customer.name}`,
+        balanceLabel: "Closing Receivable Balance",
+        balance: res.closingBalance,
+        party: {
+          name: res.customer.name,
+          gstin: res.customer.gstin || cust.gstin,
+          address: res.customer.address || cust.address,
+          city: res.customer.city || cust.city,
+          state: res.customer.state || cust.state,
+          phone: res.customer.phone || cust.phone,
+        },
+        rows: res.ledger || [],
+      });
+    } catch (err: any) {
+      setLedgerError(err?.message || "Failed to load customer ledger.");
+    } finally {
+      setLedgerLoading(false);
+    }
   };
 
   const openVendorLedger = async (vendor: any) => {
-    const res = await api<any>(`/vendors/${vendor.id}/ledger`);
-    setLedgerData({
-      title: `Vendor Ledger — ${res.vendor.name}`,
-      balanceLabel: "Closing Payable Balance",
-      balance: res.closingPayable,
-      isPayable: true,
-      party: {
-        name: res.vendor.name,
-        gstin: res.vendor.gstin || vendor.gstin,
-        address: res.vendor.address || vendor.address,
-        city: res.vendor.city || vendor.city,
-        state: res.vendor.state || vendor.state,
-        phone: res.vendor.phone || vendor.phone,
-      },
-      rows: res.ledger,
-    });
+    const vendorId = vendor.id || vendor.vendorId;
+    setLedgerOpen(true);
+    setLedgerLoading(true);
+    setLedgerError("");
+    setLedgerData(null);
+    try {
+      const res = await api<any>(`/vendors/${vendorId}/ledger`);
+      setLedgerData({
+        title: `Vendor Ledger — ${res.vendor.name}`,
+        balanceLabel: "Closing Payable Balance",
+        balance: res.closingPayable,
+        isPayable: true,
+        party: {
+          name: res.vendor.name,
+          gstin: res.vendor.gstin || vendor.gstin,
+          address: res.vendor.address || vendor.address,
+          city: res.vendor.city || vendor.city,
+          state: res.vendor.state || vendor.state,
+          phone: res.vendor.phone || vendor.phone,
+        },
+        rows: res.ledger || [],
+      });
+    } catch (err: any) {
+      setLedgerError(err?.message || "Failed to load vendor ledger.");
+    } finally {
+      setLedgerLoading(false);
+    }
   };
 
   const customerColumns: ColumnDef<any>[] = [
@@ -516,11 +541,25 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
       </Dialog>
 
       <Dialog
-        open={Boolean(ledgerData)}
-        onClose={() => setLedgerData(null)}
-        title={ledgerData?.title || "Ledger"}
+        open={ledgerOpen}
+        onClose={() => {
+          setLedgerOpen(false);
+          setLedgerData(null);
+          setLedgerError("");
+        }}
+        title={ledgerData?.title || "Party Ledger"}
         maxWidth="max-w-3xl"
       >
+        {ledgerLoading && (
+          <div className="py-10 text-center text-xs text-slate-500">
+            Loading ledger entries...
+          </div>
+        )}
+        {ledgerError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">
+            {ledgerError}
+          </div>
+        )}
         {ledgerData && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 no-print">
