@@ -41,7 +41,7 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "15mb" }));
 app.use(morgan("dev"));
 
 const authLimiter = createRateLimiter({

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Plus, CheckCircle, ArrowLeft } from "lucide-react";
+import { Plus, CheckCircle, ArrowLeft, ScanLine, UserPlus, PackagePlus, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
@@ -10,6 +10,7 @@ import {
   computeProductRows,
   type ProductItemRow,
 } from "@/components/ProductItemsTable";
+import { PurchaseOcrModal, type OcrExtractionResult } from "@/components/PurchaseOcrModal";
 import type { ColumnDef } from "@tanstack/react-table";
 
 export function PurchasesPage() {
@@ -35,6 +36,157 @@ export function PurchasesPage() {
   const [paidAmount, setPaidAmount] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [ocrOpen, setOcrOpen] = useState(false);
+  const [ocrContext, setOcrContext] = useState<OcrExtractionResult | null>(null);
+  const [creatingVendor, setCreatingVendor] = useState(false);
+  const [creatingItemIdx, setCreatingItemIdx] = useState<number | null>(null);
+
+  const applyOcrResult = (res: OcrExtractionResult) => {
+    setOcrContext(res);
+    setError("");
+    setPurchaseType("BILL");
+    setVendorId(res.matchedVendor?.id || "");
+    setVendorBillNo(res.extracted.header.billNumber || "");
+    setDueDate(res.extracted.header.dueDate || "");
+    setPaidAmount(Number(res.extracted.totals.paidAmount || 0));
+
+    if (res.extracted.totals.otherCharges && res.extracted.totals.otherCharges > 0) {
+      setChargeName("Other Charges");
+      setChargeSign("+");
+      setChargeMode("RS");
+      setChargeValue(Number(res.extracted.totals.otherCharges));
+    } else {
+      setChargeValue(0);
+    }
+
+    const mappedRows: ProductItemRow[] = res.matchedItems.map((m, idx) => {
+      const matched = m.matchedItemId ? items.find((it) => it.id === m.matchedItemId) : null;
+      return {
+        key: `ocr-${Date.now()}-${idx}`,
+        itemId: matched?.id || "",
+        itemName: matched?.name || m.name || "",
+        itemNote: matched ? "" : m.name ? `OCR: ${m.name}` : "",
+        barcode: matched?.barcode || "",
+        hsnCode: matched?.hsnCode || m.hsnCode || "",
+        quantity: Number(m.quantity || 1),
+        unitName: matched?.baseUnit || m.unit || "pcs",
+        conversionFactor: 1,
+        rate: Number(m.rate ?? matched?.purchasePrice ?? 0),
+        discountValue: Number(m.discountPct ?? m.discountAmount ?? 0),
+        gstRate: Number(m.gstRate ?? matched?.gstRate ?? 18),
+        availableUnits: matched?.units || [],
+      };
+    });
+
+    if (res.matchedItems.some((m) => m.discountAmount && !m.discountPct)) {
+      setDiscountMode("RS");
+    } else {
+      setDiscountMode("PCT");
+    }
+
+    setRows(mappedRows.length > 0 ? mappedRows : [createEmptyProductRow()]);
+    setView("CREATE");
+  };
+
+  const handleQuickCreateVendor = async () => {
+    if (!ocrContext?.extracted.vendor.name) return;
+    setCreatingVendor(true);
+    setError("");
+    try {
+      const v = ocrContext.extracted.vendor;
+      const res = await api<{ vendor: any }>("/vendors", {
+        method: "POST",
+        body: JSON.stringify({
+          name: v.name,
+          phone: v.mobile || "0000000000",
+          gstin: v.gstin || "",
+          pan: v.pan || "",
+          registrationType: v.gstin ? "Regular" : "Unregistered",
+          address: v.address || "",
+          state: v.state || shop?.state || "Maharashtra",
+          stateCode: v.gstin ? v.gstin.slice(0, 2) : shop?.stateCode || "27",
+        }),
+      });
+      await load();
+      setVendorId(res.vendor.id);
+      setOcrContext((prev) =>
+        prev
+          ? {
+              ...prev,
+              matchedVendor: {
+                id: res.vendor.id,
+                name: res.vendor.name,
+                reason: "Created from bill",
+                confidence: "HIGH",
+              },
+            }
+          : null
+      );
+    } catch (err: any) {
+      setError(err?.message || "Failed to create vendor from OCR details");
+    } finally {
+      setCreatingVendor(false);
+    }
+  };
+
+  const handleQuickCreateProduct = async (idx: number) => {
+    if (!ocrContext) return;
+    const m = ocrContext.matchedItems[idx];
+    if (!m?.name) return;
+    setCreatingItemIdx(idx);
+    setError("");
+    try {
+      const rate = Number(m.rate || 0);
+      const res = await api<{ item: any }>("/inventory/items", {
+        method: "POST",
+        body: JSON.stringify({
+          name: m.name,
+          hsnCode: m.hsnCode || "",
+          baseUnit: m.unit || "pcs",
+          gstRate: Number(m.gstRate ?? 18),
+          purchasePrice: rate,
+          sellingPrice: rate,
+        }),
+      });
+      await load();
+      setRows((prev) =>
+        prev.map((r, rIdx) =>
+          rIdx === idx
+            ? {
+                ...r,
+                itemId: res.item.id,
+                itemName: res.item.name,
+                itemNote: "",
+                hsnCode: res.item.hsnCode || r.hsnCode,
+                unitName: res.item.baseUnit || r.unitName,
+              }
+            : r
+        )
+      );
+      setOcrContext((prev) =>
+        prev
+          ? {
+              ...prev,
+              matchedItems: prev.matchedItems.map((it, i) =>
+                i === idx
+                  ? {
+                      ...it,
+                      matchedItemId: res.item.id,
+                      matchedItemName: res.item.name,
+                      matchReason: "Created from bill",
+                      confidence: "HIGH",
+                    }
+                  : it
+              ),
+            }
+          : null
+      );
+    } catch (err: any) {
+      setError(err?.message || "Failed to create product from OCR details");
+    } finally {
+      setCreatingItemIdx(null);
+    }
+  };
 
   const load = async () => {
     const [pRes, vRes, iRes] = await Promise.all([
@@ -210,12 +362,25 @@ export function PurchasesPage() {
   if (view === "LIST") {
     return (
       <div className="space-y-4">
-        <div className="flex justify-end">
-          <Button onClick={() => setView("CREATE")}>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="outline" onClick={() => setOcrOpen(true)}>
+            <ScanLine className="h-4 w-4 text-indigo-600" /> Create from Image (OCR)
+          </Button>
+          <Button
+            onClick={() => {
+              setOcrContext(null);
+              setView("CREATE");
+            }}
+          >
             <Plus className="h-4 w-4" /> New Purchase / PO / GRN
           </Button>
         </div>
         <DataTable data={purchases} columns={columns} />
+        <PurchaseOcrModal
+          open={ocrOpen}
+          onClose={() => setOcrOpen(false)}
+          onExtracted={applyOcrResult}
+        />
       </div>
     );
   }
@@ -228,6 +393,94 @@ export function PurchasesPage() {
         </Button>
         <h2 className="text-base font-bold text-slate-900">Create Purchase / GRN / PO</h2>
       </div>
+
+      {ocrContext && (
+        <Card className="border-indigo-200 bg-indigo-50/50 p-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                <ScanLine className="h-3 w-3" /> Bill Extracted ({ocrContext.provider})
+              </span>
+              {ocrContext.extracted.totals.grandTotal != null && (
+                <span className="rounded-full bg-white px-2.5 py-0.5 font-semibold text-slate-700 border border-slate-200">
+                  Bill Total on Image: {formatINR(ocrContext.extracted.totals.grandTotal)}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setOcrContext(null)}
+              className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              aria-label="Dismiss OCR summary"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2">
+            <div>
+              {ocrContext.matchedVendor ? (
+                <span className="font-medium text-emerald-700">
+                  Matched Vendor: <strong>{ocrContext.matchedVendor.name}</strong> ({ocrContext.matchedVendor.reason})
+                </span>
+              ) : (
+                <span className="font-medium text-amber-700">
+                  New vendor detected:{" "}
+                  <strong>{ocrContext.extracted.vendor.name || "Unknown Vendor"}</strong>
+                  {ocrContext.extracted.vendor.gstin ? ` (${ocrContext.extracted.vendor.gstin})` : ""}
+                </span>
+              )}
+            </div>
+            {!ocrContext.matchedVendor && ocrContext.extracted.vendor.name && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleQuickCreateVendor}
+                disabled={creatingVendor}
+              >
+                <UserPlus className="h-3.5 w-3.5 text-indigo-600" />
+                {creatingVendor ? "Creating..." : "Create Vendor"}
+              </Button>
+            )}
+          </div>
+
+          {ocrContext.matchedItems.some((m) => !m.matchedItemId) && (
+            <div className="space-y-1.5 rounded-xl bg-white border border-amber-200 p-3">
+              <p className="font-semibold text-amber-800">
+                Unmatched Items — select an existing product in the table below or create one:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {ocrContext.matchedItems.map((m, idx) =>
+                  !m.matchedItemId ? (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                    >
+                      <span className="font-medium text-slate-800">
+                        Row {idx + 1}: {m.name || "Unnamed"}
+                      </span>
+                      <Badge variant="warning">{m.confidence}</Badge>
+                      {m.name && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleQuickCreateProduct(idx)}
+                          disabled={creatingItemIdx === idx}
+                        >
+                          <PackagePlus className="h-3 w-3 text-emerald-600" />
+                          {creatingItemIdx === idx ? "Adding..." : "Create Product"}
+                        </Button>
+                      )}
+                    </div>
+                  ) : null
+                )}
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
 
       <Card className="p-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

@@ -7,6 +7,7 @@ import { logAudit } from "../lib/audit";
 import { nextDocumentNumber } from "../lib/numbering";
 import { computeTaxLine, round2 } from "../lib/gst";
 import { withRetry } from "../lib/retry";
+import { matchExtractedBillToOrg, runBillExtraction } from "../lib/billOcr";
 
 const router = Router();
 
@@ -364,6 +365,81 @@ router.post(
     });
 
     res.json({ purchase: received });
+  }
+);
+
+const ocrExtractSchema = z.object({
+  files: z
+    .array(
+      z.object({
+        base64: z.string().min(1),
+        mimeType: z.enum([
+          "image/jpeg",
+          "image/jpg",
+          "image/png",
+          "image/webp",
+          "image/heic",
+          "image/heif",
+          "application/pdf",
+        ]),
+        name: z.string().optional(),
+      })
+    )
+    .max(5)
+    .default([]),
+  fallbackText: z.string().max(100000).optional(),
+});
+
+router.post(
+  "/ocr-extract",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "INVENTORY_MANAGER"),
+  validateBody(ocrExtractSchema),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const { files, fallbackText } = req.body;
+
+    if (files.length === 0 && !fallbackText) {
+      return res.status(400).json({ error: "Please upload a bill image or PDF." });
+    }
+
+    const totalBytes = files.reduce((s: number, f: any) => s + Math.ceil((f.base64.length * 3) / 4), 0);
+    if (totalBytes > 12 * 1024 * 1024) {
+      return res.status(400).json({ error: "Total uploaded file size exceeds 10 MB limit." });
+    }
+
+    try {
+      const result = await runBillExtraction(files, fallbackText);
+      if ("needsClientOcr" in result) {
+        return res.json({ needsClientOcr: true });
+      }
+
+      const matches = await matchExtractedBillToOrg(prisma, orgId, result.extracted);
+
+      await logAudit({
+        organizationId: orgId,
+        userId: req.user!.id,
+        userName: req.user!.name,
+        action: "CREATE",
+        entity: "PURCHASE_OCR",
+        details: {
+          provider: result.provider,
+          billNumber: result.extracted.header.billNumber || null,
+          itemCount: result.extracted.items.length,
+        },
+      });
+
+      return res.json({
+        provider: result.provider,
+        extracted: result.extracted,
+        matchedVendor: matches.matchedVendor,
+        matchedItems: matches.matchedItems,
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        error: err?.message || "Failed to read bill image. Please check image clarity and try again.",
+      });
+    }
   }
 );
 
