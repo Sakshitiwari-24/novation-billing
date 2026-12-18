@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useEffect, useRef } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/store/auth";
 import { AppShell } from "@/components/layout/AppShell";
-import { api, readApiCache } from "@/lib/api";
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -94,30 +93,14 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     if (!user || warmedRef.current) return;
     warmedRef.current = true;
     const timer = window.setTimeout(() => {
-      // Warm up lazy route chunks + core module APIs in background
+      // Warm up lazy route chunks only (avoid thundering-herd DB queries on page load)
       import("@/pages/ReportsPage");
       import("@/pages/InvoicesPage");
       import("@/pages/InventoryPage");
       import("@/pages/CustomerVendorsPage");
       import("@/pages/PurchasesPage");
       import("@/pages/PaymentInOutPage");
-
-      const endpoints = [
-        "/reports/gst",
-        "/reports/sales",
-        "/reports/items",
-        "/invoices?search=",
-        "/inventory/items",
-        "/customers?search=",
-        "/vendors?search=",
-        "/purchases",
-      ];
-      for (const ep of endpoints) {
-        if (!readApiCache(ep)) {
-          api(ep).catch(() => {});
-        }
-      }
-    }, 350);
+    }, 500);
     return () => window.clearTimeout(timer);
   }, [user]);
 

@@ -290,17 +290,6 @@ export function ReportsPage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
-  // Prefetch all 5 report endpoints on Reports directory mount for instant tile opening
-  useEffect(() => {
-    const endpoints = ["gst", "sales", "items", "purchases", "profit-loss", "payments"];
-    endpoints.forEach((ep) => {
-      const path = `/reports/${ep}`;
-      if (!readApiCache(path)) {
-        api(path).catch(() => {});
-      }
-    });
-  }, []);
-
   const handlePresetChange = (preset: DatePresetKey) => {
     setDatePreset(preset);
     if (preset === "CUSTOM") return;

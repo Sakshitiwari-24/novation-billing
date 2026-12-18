@@ -318,6 +318,11 @@ export function CreateInvoicePage() {
   return (
     <div className="space-y-4">
       <Card className="p-4 space-y-4">
+        {error && (
+          <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700">
+            {error}
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 items-end">
           <div className="sm:col-span-4">
             <label className="mb-1 block text-xs font-medium text-slate-600">Invoice Type *</label>
