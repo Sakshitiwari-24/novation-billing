@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Plus, Printer } from "lucide-react";
+import { Plus, Printer, Download } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
+import { exportToExcel } from "@/lib/export";
 import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
 import type { ColumnDef } from "@tanstack/react-table";
 
@@ -202,6 +203,66 @@ export function AccountsPage() {
         </div>
 
         <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              const today = new Date().toISOString().slice(0, 10);
+              if (tab === "PAYMENTS") {
+                const rows = payments.map((p: any) => ({
+                  ReceiptNumber: p.receiptNumber,
+                  Date: formatDate(p.paymentDate),
+                  Party: p.customer?.name || p.vendor?.name || "-",
+                  Type: p.direction === "IN" ? "Received" : "Paid",
+                  Mode: p.mode,
+                  ChequeStatus: p.chequeStatus || "",
+                  Amount: p.amount,
+                  Reference: p.referenceNo || "",
+                  Notes: p.notes || "",
+                }));
+                exportToExcel(rows, `Novation_Payments_${today}`, "Payments");
+              } else if (tab === "EXPENSES") {
+                const rows = expenses.map((ex: any) => ({
+                  ExpenseNumber: ex.expenseNumber,
+                  Date: formatDate(ex.expenseDate),
+                  Category: ex.category,
+                  Description: ex.description,
+                  Mode: ex.mode,
+                  Amount: ex.amount,
+                }));
+                exportToExcel(rows, `Novation_Expenses_${today}`, "Expenses");
+              } else if (tab === "CASHBOOK" || tab === "BANKBOOK") {
+                const rows = (bookData?.entries || []).map((e: any) => ({
+                  Date: formatDate(e.date),
+                  Reference: e.ref,
+                  PartyOrCategory: e.party,
+                  Mode: e.mode,
+                  InAmount: e.inAmount || 0,
+                  OutAmount: e.outAmount || 0,
+                }));
+                exportToExcel(
+                  rows,
+                  `Novation_${tab === "CASHBOOK" ? "CashBook" : "BankBook"}_${today}`,
+                  tab === "CASHBOOK" ? "CashBook" : "BankBook"
+                );
+              } else if (tab === "DAYEND") {
+                const rows = (dayEndData?.history || []).map((h: any) => ({
+                  Date: formatDate(h.closingDate),
+                  OpeningCash: h.openingCash,
+                  CashSales: h.cashSales,
+                  CashReceipts: h.cashReceipts,
+                  CashExpenses: h.cashExpenses,
+                  ExpectedCash: h.expectedCash,
+                  ActualCash: h.actualCash,
+                  Difference: h.difference,
+                  Notes: h.notes || "",
+                }));
+                exportToExcel(rows, `Novation_DayEndClosing_${today}`, "DayEnd");
+              }
+            }}
+          >
+            <Download className="h-4 w-4 text-emerald-600" /> Export
+          </Button>
           <Button size="sm" onClick={() => setPayOpen(true)}>
             <Plus className="h-4 w-4" /> Record Payment
           </Button>

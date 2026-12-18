@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { Plus, Printer, Search, X } from "lucide-react";
+import { Plus, Printer, Search, X, Download } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
+import { exportToExcel } from "@/lib/export";
 import { Button, Input, Select, Badge, DataTable, Dialog } from "@/components/ui";
 import type { ColumnDef } from "@tanstack/react-table";
 
@@ -206,13 +207,36 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
           </p>
         </div>
 
-        <Button
-          onClick={() => setDrawerOpen(true)}
-          className={isPaymentIn ? "bg-emerald-600 hover:bg-emerald-700" : "bg-indigo-600 hover:bg-indigo-700"}
-        >
-          <Plus className="h-4 w-4" />
-          {isPaymentIn ? "Create Payment In" : "Create Payment Out"}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              const rows = payments.map((p: any) => ({
+                ReceiptNumber: p.receiptNumber,
+                Date: formatDate(p.paymentDate),
+                Party: p.customer?.name || p.vendor?.name || "-",
+                Mode: p.mode,
+                Amount: p.amount,
+                Reference: p.referenceNo || "",
+                Notes: p.notes || "",
+              }));
+              exportToExcel(
+                rows,
+                `Novation_${isPaymentIn ? "PaymentIn" : "PaymentOut"}_${new Date().toISOString().slice(0, 10)}`,
+                isPaymentIn ? "PaymentIn" : "PaymentOut"
+              );
+            }}
+          >
+            <Download className="h-4 w-4 text-emerald-600" /> Export
+          </Button>
+          <Button
+            onClick={() => setDrawerOpen(true)}
+            className={isPaymentIn ? "bg-emerald-600 hover:bg-emerald-700" : "bg-indigo-600 hover:bg-indigo-700"}
+          >
+            <Plus className="h-4 w-4" />
+            {isPaymentIn ? "Create Payment In" : "Create Payment Out"}
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}
