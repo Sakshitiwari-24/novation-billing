@@ -17,11 +17,14 @@ import {
   Tag,
   TrendingUp,
   AlertTriangle,
+  ChevronRight,
+  X,
 } from "lucide-react";
 import { api, readApiCache } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
 import { exportToCsv, exportToExcel } from "@/lib/export";
-import { Button, Input, Card, DataTable } from "@/components/ui";
+import { DatePresetKey, getDatePresetRange } from "@/lib/datePresets";
+import { Button, Input, Card, DataTable, Select } from "@/components/ui";
 
 type ReportId =
   | "SALES_BY_CUSTOMER"
@@ -159,14 +162,84 @@ const CATEGORIES: { id: CategoryId; label: string; icon: React.ComponentType<{ c
   { id: "FINANCE", label: "Profit & Loss", icon: TrendingUp },
 ];
 
+const CATEGORY_THEMES: Record<
+  Exclude<CategoryId, "ALL">,
+  {
+    sectionIcon: string;
+    sectionBadge: string;
+    tileIcon: string;
+    tileHover: string;
+    tileTitleHover: string;
+    viewText: string;
+  }
+> = {
+  SALES: {
+    sectionIcon: "bg-indigo-100 text-indigo-700",
+    sectionBadge: "bg-indigo-50 text-indigo-700 border border-indigo-100",
+    tileIcon:
+      "border-indigo-100 bg-indigo-50/80 text-indigo-600 group-hover:border-indigo-200 group-hover:bg-indigo-600 group-hover:text-white",
+    tileHover: "hover:border-indigo-300 hover:shadow-indigo-100/70",
+    tileTitleHover: "group-hover:text-indigo-700",
+    viewText: "text-indigo-600",
+  },
+  ITEM: {
+    sectionIcon: "bg-emerald-100 text-emerald-700",
+    sectionBadge: "bg-emerald-50 text-emerald-700 border border-emerald-100",
+    tileIcon:
+      "border-emerald-100 bg-emerald-50/80 text-emerald-600 group-hover:border-emerald-200 group-hover:bg-emerald-600 group-hover:text-white",
+    tileHover: "hover:border-emerald-300 hover:shadow-emerald-100/70",
+    tileTitleHover: "group-hover:text-emerald-700",
+    viewText: "text-emerald-600",
+  },
+  GST: {
+    sectionIcon: "bg-amber-100 text-amber-700",
+    sectionBadge: "bg-amber-50 text-amber-700 border border-amber-100",
+    tileIcon:
+      "border-amber-100 bg-amber-50/80 text-amber-600 group-hover:border-amber-200 group-hover:bg-amber-600 group-hover:text-white",
+    tileHover: "hover:border-amber-300 hover:shadow-amber-100/70",
+    tileTitleHover: "group-hover:text-amber-700",
+    viewText: "text-amber-600",
+  },
+  PURCHASE: {
+    sectionIcon: "bg-sky-100 text-sky-700",
+    sectionBadge: "bg-sky-50 text-sky-700 border border-sky-100",
+    tileIcon:
+      "border-sky-100 bg-sky-50/80 text-sky-600 group-hover:border-sky-200 group-hover:bg-sky-600 group-hover:text-white",
+    tileHover: "hover:border-sky-300 hover:shadow-sky-100/70",
+    tileTitleHover: "group-hover:text-sky-700",
+    viewText: "text-sky-600",
+  },
+  FINANCE: {
+    sectionIcon: "bg-violet-100 text-violet-700",
+    sectionBadge: "bg-violet-50 text-violet-700 border border-violet-100",
+    tileIcon:
+      "border-violet-100 bg-violet-50/80 text-violet-600 group-hover:border-violet-200 group-hover:bg-violet-600 group-hover:text-white",
+    tileHover: "hover:border-violet-300 hover:shadow-violet-100/70",
+    tileTitleHover: "group-hover:text-violet-700",
+    viewText: "text-violet-600",
+  },
+};
+
 export function ReportsPage() {
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeReport, setActiveReport] = useState<ReportTile | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePresetKey>("ALL");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+
+  const handlePresetChange = (preset: DatePresetKey) => {
+    setDatePreset(preset);
+    if (preset === "CUSTOM") return;
+    const range = getDatePresetRange(preset);
+    setFrom(range.from);
+    setTo(range.to);
+    if (activeReport) {
+      loadReport(activeReport, range.from, range.to);
+    }
+  };
 
   const loadReport = async (tile: ReportTile, customFrom = from, customTo = to) => {
     const params = new URLSearchParams();
@@ -332,6 +405,7 @@ export function ReportsPage() {
 
           <nav className="space-y-1">
             {CATEGORIES.map((cat) => {
+              const CatIcon = cat.icon;
               const count =
                 cat.id === "ALL"
                   ? REPORT_TILES.length
@@ -342,16 +416,19 @@ export function ReportsPage() {
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition-all cursor-pointer ${
                     active
-                      ? "bg-white/15 text-white shadow-xs"
+                      ? "bg-white/15 text-white ring-1 ring-white/20 shadow-xs"
                       : "text-blue-100/80 hover:bg-white/10 hover:text-white"
                   }`}
                 >
-                  <span>{cat.label}</span>
+                  <span className="flex items-center gap-2.5">
+                    <CatIcon className={`h-3.5 w-3.5 ${active ? "text-blue-200" : "text-blue-300/70"}`} />
+                    <span>{cat.label}</span>
+                  </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      active ? "bg-blue-400/30 text-white" : "bg-white/10 text-blue-200"
+                      active ? "bg-blue-400/35 text-white" : "bg-white/10 text-blue-200"
                     }`}
                   >
                     {count}
@@ -367,10 +444,21 @@ export function ReportsPage() {
         </aside>
 
         {/* Right Tiles Content Area */}
-        <div className="flex-1 p-5 sm:p-6 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">Business Reports</h2>
+        <div className="flex-1 p-5 sm:p-6 space-y-6 bg-slate-50/70">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-2xs">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold text-slate-900">Business Reports</h2>
+                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-100">
+                  {REPORT_TILES.length} Live Reports
+                </span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                  {CATEGORIES.length - 1} Categories
+                </span>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-100">
+                  Excel / CSV / PDF
+                </span>
+              </div>
               <p className="text-xs text-slate-500">
                 Select any report tile to view live analytics, filter by date, and export.
               </p>
@@ -378,37 +466,55 @@ export function ReportsPage() {
             <div className="relative w-full sm:w-72">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <Input
-                placeholder="Search reports"
-                className="pl-9 bg-white"
+                placeholder="Search reports..."
+                className="pl-9 pr-8 bg-slate-50/80 focus:bg-white"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear report search"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 top-2.5 rounded-full p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
           {visibleSections.length === 0 ? (
             <Card className="p-8 text-center text-sm text-slate-500">
-              No reports match "{searchQuery}".
+              No reports match "{searchQuery}".{" "}
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="font-semibold text-indigo-600 hover:underline cursor-pointer"
+              >
+                Clear search
+              </button>
             </Card>
           ) : (
             <div className="space-y-6">
               {visibleSections.map((sec) => {
                 const SecIcon = sec.icon;
+                const theme = CATEGORY_THEMES[sec.id as Exclude<CategoryId, "ALL">];
                 return (
                   <div key={sec.id} className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-indigo-50 text-indigo-600">
+                    <div className="flex items-center gap-2.5">
+                      <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${theme.sectionIcon}`}>
                         <SecIcon className="h-3.5 w-3.5" />
                       </span>
-                      <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
                         {sec.label}
                       </h3>
-                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${theme.sectionBadge}`}>
                         {sec.tiles.length}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                       {sec.tiles.map((tile) => {
                         const Icon = tile.icon;
                         return (
@@ -419,18 +525,29 @@ export function ReportsPage() {
                               setData(null);
                               setActiveReport(tile);
                             }}
-                            className="group flex items-start gap-3 rounded-xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs transition-all hover:border-indigo-400 hover:shadow-md cursor-pointer"
+                            className={`group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${theme.tileHover}`}
                           >
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors group-hover:border-indigo-200 group-hover:bg-indigo-50 group-hover:text-indigo-600">
-                              <Icon className="h-4 w-4" />
+                            <div className="flex items-start gap-3">
+                              <div
+                                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${theme.tileIcon}`}
+                              >
+                                <Icon className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className={`text-sm font-semibold text-slate-900 transition-colors ${theme.tileTitleHover}`}>
+                                  {tile.title}
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-500 leading-snug">
+                                  {tile.subtitle}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <p className="text-sm font-semibold text-slate-900 group-hover:text-indigo-700">
-                                {tile.title}
-                              </p>
-                              <p className="mt-0.5 text-xs text-slate-500 leading-snug">
-                                {tile.subtitle}
-                              </p>
+                            <div className="mt-3 flex items-center justify-end border-t border-slate-100 pt-2">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] font-semibold opacity-70 transition-all group-hover:opacity-100 group-hover:translate-x-0.5 ${theme.viewText}`}
+                              >
+                                View <ChevronRight className="h-3 w-3" />
+                              </span>
                             </div>
                           </button>
                         );
@@ -449,7 +566,7 @@ export function ReportsPage() {
   // ==================== ACTIVE REPORT DETAIL VIEW ====================
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-2xs no-print">
         <div className="flex items-center gap-3">
           <Button
             size="sm"
@@ -470,17 +587,39 @@ export function ReportsPage() {
         <div className="flex flex-wrap items-center gap-2">
           {activeReport.endpoint !== "items" && (
             <>
+              <Select
+                className="w-36"
+                value={datePreset}
+                onChange={(e) => handlePresetChange(e.target.value as DatePresetKey)}
+              >
+                <option value="ALL">All Dates</option>
+                <option value="TODAY">Today</option>
+                <option value="YESTERDAY">Yesterday</option>
+                <option value="THIS_WEEK">This Week</option>
+                <option value="LAST_WEEK">Last Week</option>
+                <option value="THIS_MONTH">This Month</option>
+                <option value="LAST_MONTH">Last Month</option>
+                <option value="THIS_QUARTER">This Quarter</option>
+                <option value="THIS_FY">This FY</option>
+                <option value="CUSTOM">Custom Range</option>
+              </Select>
               <Input
                 type="date"
                 className="w-36"
                 value={from}
-                onChange={(e) => setFrom(e.target.value)}
+                onChange={(e) => {
+                  setDatePreset("CUSTOM");
+                  setFrom(e.target.value);
+                }}
               />
               <Input
                 type="date"
                 className="w-36"
                 value={to}
-                onChange={(e) => setTo(e.target.value)}
+                onChange={(e) => {
+                  setDatePreset("CUSTOM");
+                  setTo(e.target.value);
+                }}
               />
               <Button
                 size="sm"
