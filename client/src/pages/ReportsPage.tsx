@@ -19,6 +19,9 @@ import {
   AlertTriangle,
   ChevronRight,
   X,
+  Wallet,
+  ArrowDownLeft,
+  ArrowUpRight,
 } from "lucide-react";
 import { api, readApiCache } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
@@ -41,9 +44,12 @@ type ReportId =
   | "GSTR_2"
   | "GST_SUMMARY"
   | "PURCHASE_REPORT"
-  | "PROFIT_LOSS";
+  | "PROFIT_LOSS"
+  | "PAYMENT_IN_REPORT"
+  | "PAYMENT_OUT_REPORT"
+  | "EXPENSE_REPORT";
 
-type CategoryId = "ALL" | "SALES" | "ITEM" | "GST" | "PURCHASE" | "FINANCE";
+type CategoryId = "ALL" | "SALES" | "ITEM" | "GST" | "PURCHASE" | "PAYMENTS" | "FINANCE";
 
 interface ReportTile {
   id: ReportId;
@@ -51,7 +57,7 @@ interface ReportTile {
   title: string;
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
-  endpoint: "sales" | "items" | "gst" | "purchases" | "profit-loss";
+  endpoint: "sales" | "items" | "gst" | "purchases" | "profit-loss" | "payments";
 }
 
 const REPORT_TILES: ReportTile[] = [
@@ -170,6 +176,31 @@ const REPORT_TILES: ReportTile[] = [
     icon: TrendingUp,
     endpoint: "profit-loss",
   },
+  // Payments
+  {
+    id: "PAYMENT_IN_REPORT",
+    category: "PAYMENTS",
+    title: "Payment In Report",
+    subtitle: "Customer receipts & collections",
+    icon: ArrowDownLeft,
+    endpoint: "payments",
+  },
+  {
+    id: "PAYMENT_OUT_REPORT",
+    category: "PAYMENTS",
+    title: "Payment Out Report",
+    subtitle: "Vendor payments & settlements",
+    icon: ArrowUpRight,
+    endpoint: "payments",
+  },
+  {
+    id: "EXPENSE_REPORT",
+    category: "PAYMENTS",
+    title: "Expense Report",
+    subtitle: "Operating expenses by category",
+    icon: Wallet,
+    endpoint: "payments",
+  },
 ];
 
 const CATEGORIES: { id: CategoryId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -178,6 +209,7 @@ const CATEGORIES: { id: CategoryId; label: string; icon: React.ComponentType<{ c
   { id: "ITEM", label: "Item", icon: Boxes },
   { id: "GST", label: "GST", icon: FileText },
   { id: "PURCHASE", label: "Purchase", icon: ShoppingBag },
+  { id: "PAYMENTS", label: "Payments", icon: Wallet },
   { id: "FINANCE", label: "Profit & Loss", icon: TrendingUp },
 ];
 
@@ -228,6 +260,15 @@ const CATEGORY_THEMES: Record<
     tileTitleHover: "group-hover:text-sky-700",
     viewText: "text-sky-600",
   },
+  PAYMENTS: {
+    sectionIcon: "bg-teal-100 text-teal-700",
+    sectionBadge: "bg-teal-50 text-teal-700 border border-teal-100",
+    tileIcon:
+      "border-teal-100 bg-teal-50/80 text-teal-600 group-hover:border-teal-200 group-hover:bg-teal-600 group-hover:text-white",
+    tileHover: "hover:border-teal-300 hover:shadow-teal-100/70",
+    tileTitleHover: "group-hover:text-teal-700",
+    viewText: "text-teal-600",
+  },
   FINANCE: {
     sectionIcon: "bg-violet-100 text-violet-700",
     sectionBadge: "bg-violet-50 text-violet-700 border border-violet-100",
@@ -251,7 +292,7 @@ export function ReportsPage() {
 
   // Prefetch all 5 report endpoints on Reports directory mount for instant tile opening
   useEffect(() => {
-    const endpoints = ["gst", "sales", "items", "purchases", "profit-loss"];
+    const endpoints = ["gst", "sales", "items", "purchases", "profit-loss", "payments"];
     endpoints.forEach((ep) => {
       const path = `/reports/${ep}`;
       if (!readApiCache(path)) {
@@ -452,6 +493,39 @@ export function ReportsPage() {
           SGST: h.sgst,
           IGST: h.igst,
           "Total Tax": h.totalTax,
+        }));
+      case "PAYMENT_IN_REPORT":
+        return (data.paymentIn || []).map((p: any) => ({
+          "#": p.srNo,
+          ReceiptNo: p.receiptNumber,
+          Date: formatDate(p.paymentDate),
+          Customer: p.partyName,
+          DocumentNo: p.documentNo,
+          Mode: p.mode,
+          BankAccount: p.accountName,
+          Reference: p.referenceNo,
+          Amount: p.amount,
+        }));
+      case "PAYMENT_OUT_REPORT":
+        return (data.paymentOut || []).map((p: any) => ({
+          "#": p.srNo,
+          VoucherNo: p.receiptNumber,
+          Date: formatDate(p.paymentDate),
+          Vendor: p.partyName,
+          DocumentNo: p.documentNo,
+          Mode: p.mode,
+          BankAccount: p.accountName,
+          Reference: p.referenceNo,
+          Amount: p.amount,
+        }));
+      case "EXPENSE_REPORT":
+        return (data.expenses || []).map((e: any) => ({
+          ExpenseNo: e.expenseNumber,
+          Date: formatDate(e.expenseDate),
+          Category: e.category,
+          Description: e.description,
+          Mode: e.mode,
+          Amount: e.amount,
         }));
     }
   };
@@ -1056,6 +1130,98 @@ export function ReportsPage() {
                 cell: ({ row }) => (
                   <span className="font-semibold text-emerald-700">
                     {formatINR(row.original.margin)}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </div>
+      ) : activeReport.id === "PAYMENT_IN_REPORT" || activeReport.id === "PAYMENT_OUT_REPORT" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Total Payment In (Received)</p>
+              <p className="text-lg font-bold text-emerald-700">
+                {formatINR(data.summary?.totalReceived)}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Total Payment Out (Paid)</p>
+              <p className="text-lg font-bold text-rose-600">
+                {formatINR(data.summary?.totalPaid)}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Total Expenses</p>
+              <p className="text-lg font-bold text-amber-700">
+                {formatINR(data.summary?.totalExpenses)}
+              </p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-slate-500">Net Cash Flow</p>
+              <p className="text-lg font-bold text-indigo-700">
+                {formatINR(data.summary?.netCashFlow)}
+              </p>
+            </Card>
+          </div>
+          <DataTable
+            data={
+              activeReport.id === "PAYMENT_IN_REPORT"
+                ? data.paymentIn || []
+                : data.paymentOut || []
+            }
+            columns={[
+              { accessorKey: "srNo", header: "#" },
+              { accessorKey: "receiptNumber", header: "Receipt #" },
+              {
+                accessorKey: "paymentDate",
+                header: "Date",
+                cell: ({ row }) => formatDate(row.original.paymentDate),
+              },
+              {
+                accessorKey: "partyName",
+                header: activeReport.id === "PAYMENT_IN_REPORT" ? "Customer" : "Vendor",
+              },
+              { accessorKey: "documentNo", header: "Invoice / Bill #" },
+              { accessorKey: "mode", header: "Mode" },
+              { accessorKey: "accountName", header: "Bank / Account" },
+              { accessorKey: "referenceNo", header: "Ref #" },
+              {
+                accessorKey: "amount",
+                header: "Amount",
+                cell: ({ row }) => (
+                  <span className="font-semibold">{formatINR(row.original.amount)}</span>
+                ),
+              },
+            ]}
+          />
+        </div>
+      ) : activeReport.id === "EXPENSE_REPORT" ? (
+        <div className="space-y-4">
+          <Card className="p-4">
+            <p className="text-xs text-slate-500">Total Operating Expenses</p>
+            <p className="text-xl font-bold text-rose-600">
+              {formatINR(data.summary?.totalExpenses)}
+            </p>
+          </Card>
+          <DataTable
+            data={data.expenses || []}
+            columns={[
+              { accessorKey: "expenseNumber", header: "Exp #" },
+              {
+                accessorKey: "expenseDate",
+                header: "Date",
+                cell: ({ row }) => formatDate(row.original.expenseDate),
+              },
+              { accessorKey: "category", header: "Category" },
+              { accessorKey: "description", header: "Description" },
+              { accessorKey: "mode", header: "Mode" },
+              {
+                accessorKey: "amount",
+                header: "Amount",
+                cell: ({ row }) => (
+                  <span className="font-semibold text-rose-600">
+                    {formatINR(row.original.amount)}
                   </span>
                 ),
               },

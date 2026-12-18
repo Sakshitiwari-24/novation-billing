@@ -632,4 +632,79 @@ router.get("/gst", requireAuth, async (req, res) => {
   });
 });
 
+router.get("/payments", requireAuth, async (req, res) => {
+  const { from, to } = req.query;
+  const range = dateRange(from, to);
+  const orgId = req.user!.organizationId;
+
+  const [payments, expenses] = await Promise.all([
+    prisma.payment.findMany({
+      where: {
+        organizationId: orgId,
+        ...(range ? { paymentDate: range } : {}),
+      },
+      select: {
+        id: true,
+        receiptNumber: true,
+        paymentDate: true,
+        partyType: true,
+        direction: true,
+        mode: true,
+        amount: true,
+        accountName: true,
+        referenceNo: true,
+        notes: true,
+        customer: { select: { name: true } },
+        vendor: { select: { name: true } },
+        invoice: { select: { invoiceNumber: true } },
+        purchase: { select: { purchaseNumber: true } },
+      },
+      orderBy: { paymentDate: "desc" },
+    }),
+    prisma.expense.findMany({
+      where: {
+        organizationId: orgId,
+        ...(range ? { expenseDate: range } : {}),
+      },
+      orderBy: { expenseDate: "desc" },
+    }),
+  ]);
+
+  const paymentIn = payments.filter((p) => p.direction === "IN");
+  const paymentOut = payments.filter((p) => p.direction === "OUT");
+  const totalReceived = round2(paymentIn.reduce((s, p) => s + p.amount, 0));
+  const totalPaid = round2(paymentOut.reduce((s, p) => s + p.amount, 0));
+  const totalExpenses = round2(expenses.reduce((s, e) => s + e.amount, 0));
+
+  const mapRow = (p: (typeof payments)[number], idx: number) => ({
+    srNo: idx + 1,
+    id: p.id,
+    receiptNumber: p.receiptNumber,
+    paymentDate: p.paymentDate,
+    partyName: p.customer?.name || p.vendor?.name || "-",
+    partyType: p.partyType,
+    direction: p.direction,
+    mode: p.mode,
+    accountName: p.accountName || "-",
+    referenceNo: p.referenceNo || "-",
+    documentNo: p.invoice?.invoiceNumber || p.purchase?.purchaseNumber || "On Account",
+    amount: round2(p.amount),
+  });
+
+  res.json({
+    summary: {
+      totalReceived,
+      totalPaid,
+      totalExpenses,
+      netCashFlow: round2(totalReceived - totalPaid - totalExpenses),
+      paymentInCount: paymentIn.length,
+      paymentOutCount: paymentOut.length,
+      expenseCount: expenses.length,
+    },
+    paymentIn: paymentIn.map(mapRow),
+    paymentOut: paymentOut.map(mapRow),
+    expenses,
+  });
+});
+
 export default router;
