@@ -1,21 +1,34 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Printer, Download } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, readApiCache } from "@/lib/api";
+import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
 import { exportToExcel } from "@/lib/export";
+import { printPaymentVoucher } from "@/lib/paymentVoucherPrint";
 import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
 import type { ColumnDef } from "@tanstack/react-table";
 
 export function AccountsPage() {
+  const { shop } = useAuth();
   const [tab, setTab] = useState<"PAYMENTS" | "EXPENSES" | "CASHBOOK" | "BANKBOOK" | "DAYEND">(
     "PAYMENTS"
   );
-  const [payments, setPayments] = useState<any[]>([]);
-  const [expenses, setExpenses] = useState<any[]>([]);
+  const [payments, setPayments] = useState<any[]>(
+    () => readApiCache<{ payments: any[] }>("/accounts/payments")?.payments || []
+  );
+  const [expenses, setExpenses] = useState<any[]>(
+    () => readApiCache<{ expenses: any[] }>("/accounts/expenses")?.expenses || []
+  );
   const [bookData, setBookData] = useState<any | null>(null);
   const [dayEndData, setDayEndData] = useState<any | null>(null);
-  const [customers, setCustomers] = useState<any[]>([]);
-  const [vendors, setVendors] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>(
+    () => readApiCache<{ customers: any[] }>("/customers")?.customers || []
+  );
+  const [vendors, setVendors] = useState<any[]>(
+    () => readApiCache<{ vendors: any[] }>("/vendors")?.vendors || []
+  );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const [payOpen, setPayOpen] = useState(false);
   const [payForm, setPayForm] = useState<any>({
@@ -43,28 +56,41 @@ export function AccountsPage() {
   const [closingNotes, setClosingNotes] = useState("");
   const [receiptPrint, setReceiptPrint] = useState<any | null>(null);
 
-  const load = async () => {
-    const [cu, ve] = await Promise.all([
+  useEffect(() => {
+    Promise.all([
       api<{ customers: any[] }>("/customers"),
       api<{ vendors: any[] }>("/vendors"),
-    ]);
-    setCustomers(cu.customers);
-    setVendors(ve.vendors);
+    ])
+      .then(([cu, ve]) => {
+        setCustomers(cu.customers || []);
+        setVendors(ve.vendors || []);
+      })
+      .catch(() => {});
+  }, []);
 
-    if (tab === "PAYMENTS") {
-      const res = await api<{ payments: any[] }>("/accounts/payments");
-      setPayments(res.payments);
-    } else if (tab === "EXPENSES") {
-      const res = await api<{ expenses: any[] }>("/accounts/expenses");
-      setExpenses(res.expenses);
-    } else if (tab === "CASHBOOK") {
-      setBookData(await api("/accounts/cash-bank-book?book=CASH"));
-    } else if (tab === "BANKBOOK") {
-      setBookData(await api("/accounts/cash-bank-book?book=BANK"));
-    } else {
-      const res = await api<any>("/accounts/day-closing");
-      setDayEndData(res);
-      setActualCash(res.todaySummary.expectedCash);
+  const load = async () => {
+    setError("");
+    setLoading(true);
+    try {
+      if (tab === "PAYMENTS") {
+        const res = await api<{ payments: any[] }>("/accounts/payments");
+        setPayments(res.payments || []);
+      } else if (tab === "EXPENSES") {
+        const res = await api<{ expenses: any[] }>("/accounts/expenses");
+        setExpenses(res.expenses || []);
+      } else if (tab === "CASHBOOK") {
+        setBookData(await api("/accounts/cash-bank-book?book=CASH"));
+      } else if (tab === "BANKBOOK") {
+        setBookData(await api("/accounts/cash-bank-book?book=BANK"));
+      } else {
+        const res = await api<any>("/accounts/day-closing");
+        setDayEndData(res);
+        setActualCash(res?.todaySummary?.expectedCash ?? 0);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to load Cash Book / Day-End data. Please try again.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -246,15 +272,15 @@ export function AccountsPage() {
                   tab === "CASHBOOK" ? "CashBook" : "BankBook"
                 );
               } else if (tab === "DAYEND") {
-                const rows = (dayEndData?.history || []).map((h: any) => ({
+                const rows = (dayEndData?.closings || []).map((h: any) => ({
                   Date: formatDate(h.closingDate),
                   OpeningCash: h.openingCash,
-                  CashSales: h.cashSales,
                   CashReceipts: h.cashReceipts,
+                  CashPayments: h.cashPayments,
                   CashExpenses: h.cashExpenses,
                   ExpectedCash: h.expectedCash,
                   ActualCash: h.actualCash,
-                  Difference: h.difference,
+                  Variance: h.variance,
                   Notes: h.notes || "",
                 }));
                 exportToExcel(rows, `Novation_DayEndClosing_${today}`, "DayEnd");
@@ -271,6 +297,19 @@ export function AccountsPage() {
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={load}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {loading && !payments.length && !bookData && !dayEndData && (
+        <Card className="p-6 text-center text-xs text-slate-500">Loading {tab.toLowerCase()}...</Card>
+      )}
 
       {tab === "PAYMENTS" && <DataTable data={payments} columns={paymentCols} />}
       {tab === "EXPENSES" && <DataTable data={expenses} columns={expenseCols} />}
@@ -292,7 +331,7 @@ export function AccountsPage() {
             </Card>
           </div>
           <DataTable
-            data={bookData.entries}
+            data={bookData.entries || []}
             columns={[
               { accessorKey: "date", header: "Date", cell: ({ row }) => formatDate(row.original.date) },
               { accessorKey: "ref", header: "Ref" },
@@ -363,7 +402,7 @@ export function AccountsPage() {
           <Card className="p-5">
             <h3 className="mb-3 text-sm font-bold text-slate-800">Recent Day Closings</h3>
             <div className="divide-y text-xs">
-              {dayEndData.closings.map((c: any) => (
+              {(dayEndData.closings || []).map((c: any) => (
                 <div key={c.id} className="flex justify-between py-2.5">
                   <div>
                     <p className="font-semibold">{formatDate(c.closingDate)}</p>
@@ -545,7 +584,10 @@ export function AccountsPage() {
                 <span>{formatINR(receiptPrint.amount)}</span>
               </div>
             </div>
-            <Button className="w-full no-print" onClick={() => window.print()}>
+            <Button
+              className="w-full no-print"
+              onClick={() => printPaymentVoucher(receiptPrint, shop)}
+            >
               <Printer className="h-4 w-4" /> Print Receipt
             </Button>
           </div>
