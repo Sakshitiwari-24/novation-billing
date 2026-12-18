@@ -1,20 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Plus, ShieldAlert, Upload, Trash2, Building2, Landmark, BarChart3 } from "lucide-react";
+import { Plus, ShieldAlert, Upload, Trash2, Building2, Landmark, Wallet } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from "recharts";
-import { api, readApiCache } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
-import { formatDate, formatDateTime, formatINR, INDIAN_STATES } from "@/lib/format";
+import { formatDateTime, INDIAN_STATES } from "@/lib/format";
 import { compressImageFile } from "@/lib/imageUpload";
+import { OrgAccountsSection } from "@/components/OrgAccountsSection";
 import { Button, Input, PasswordInput, Select, Card, Badge, Dialog, DataTable } from "@/components/ui";
 
 function ImageUploadBox({
@@ -81,7 +72,7 @@ function ImageUploadBox({
 
 export function SettingsPage() {
   const { user, shop, refreshShop } = useAuth();
-  const [tab, setTab] = useState<"SHOP" | "BANK" | "ACCOUNT_DASHBOARD" | "USERS" | "AUDIT" | "PASSWORD">(
+  const [tab, setTab] = useState<"SHOP" | "BANK" | "ACCOUNTS" | "USERS" | "AUDIT" | "PASSWORD">(
     "SHOP"
   );
 
@@ -98,8 +89,6 @@ export function SettingsPage() {
   });
 
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
-  const [accDash, setAccDash] = useState<any>(() => readApiCache("/accounts/dashboard"));
-  const [accLoading, setAccLoading] = useState(false);
   const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "" });
   const [pwMsg, setPwMsg] = useState("");
 
@@ -112,13 +101,6 @@ export function SettingsPage() {
       api<{ users: any[] }>("/admin/users").then((r) => setUsers(r.users));
     } else if (tab === "AUDIT" && user?.role !== "CASHIER") {
       api<{ logs: any[] }>("/admin/audit-logs").then((r) => setAuditLogs(r.logs));
-    } else if (tab === "ACCOUNT_DASHBOARD") {
-      const cached = readApiCache("/accounts/dashboard");
-      if (cached) setAccDash(cached);
-      else setAccLoading(true);
-      api("/accounts/dashboard")
-        .then((res) => setAccDash(res))
-        .finally(() => setAccLoading(false));
     }
   }, [tab, user?.role]);
 
@@ -183,10 +165,10 @@ export function SettingsPage() {
         </Button>
         <Button
           size="sm"
-          variant={tab === "ACCOUNT_DASHBOARD" ? "primary" : "outline"}
-          onClick={() => setTab("ACCOUNT_DASHBOARD")}
+          variant={tab === "ACCOUNTS" ? "primary" : "outline"}
+          onClick={() => setTab("ACCOUNTS")}
         >
-          <BarChart3 className="h-3.5 w-3.5" /> Account Dashboard
+          <Wallet className="h-3.5 w-3.5" /> Accounts
         </Button>
         {isAdmin && (
           <Button size="sm" variant={tab === "USERS" ? "primary" : "outline"} onClick={() => setTab("USERS")}>
@@ -460,125 +442,7 @@ export function SettingsPage() {
         </Card>
       )}
 
-      {tab === "ACCOUNT_DASHBOARD" && (
-        <div className="space-y-4">
-          {accLoading && !accDash ? (
-            <Card className="p-6 text-center text-xs text-slate-500">
-              Loading Account Dashboard...
-            </Card>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                <Card className="p-4">
-                  <p className="text-xs text-slate-500">Cash Balance</p>
-                  <p className="mt-1 text-lg font-bold text-slate-900">
-                    {formatINR(accDash?.summary?.cashBalance || 0)}
-                  </p>
-                </Card>
-                <Card className="p-4">
-                  <p className="text-xs text-slate-500">Bank / UPI Balance</p>
-                  <p className="mt-1 text-lg font-bold text-indigo-700">
-                    {formatINR(accDash?.summary?.bankBalance || 0)}
-                  </p>
-                </Card>
-                <Card className="p-4">
-                  <p className="text-xs text-slate-500">Customer Receivables</p>
-                  <p className="mt-1 text-lg font-bold text-emerald-700">
-                    {formatINR(accDash?.summary?.totalReceivables || 0)}
-                  </p>
-                </Card>
-                <Card className="p-4">
-                  <p className="text-xs text-slate-500">Vendor Payables</p>
-                  <p className="mt-1 text-lg font-bold text-rose-600">
-                    {formatINR(accDash?.summary?.totalPayables || 0)}
-                  </p>
-                </Card>
-                <Card className="p-4">
-                  <p className="text-xs text-slate-500">7-Month Expenses</p>
-                  <p className="mt-1 text-lg font-bold text-amber-700">
-                    {formatINR(accDash?.summary?.totalExpenses || 0)}
-                  </p>
-                </Card>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <Card className="p-4 lg:col-span-6">
-                  <h3 className="mb-3 text-sm font-bold text-slate-800">
-                    Purchase, Sales &amp; Expense Bar Chart
-                  </h3>
-                  <div className="h-72 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={accDash?.monthlySeries || []}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                        <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} />
-                        <Tooltip formatter={(val: any) => formatINR(Number(val || 0))} />
-                        <Legend wrapperStyle={{ fontSize: 11 }} />
-                        <Bar dataKey="purchase" name="Purchase" fill="#e11d48" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="sales" name="Sales" fill="#0891b2" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="expense" name="Expense" fill="#16a34a" radius={[4, 4, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </Card>
-
-                <Card className="p-4 lg:col-span-6">
-                  <h3 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-800">
-                    Recent Sales Invoices
-                  </h3>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-slate-200 text-slate-500">
-                        <tr>
-                          <th className="py-2 pr-2">Sl.No</th>
-                          <th className="py-2 pr-2">Date</th>
-                          <th className="py-2 pr-2">Invoice ID</th>
-                          <th className="py-2 pr-2">Customer</th>
-                          <th className="py-2 pr-2 text-right">Total</th>
-                          <th className="py-2 pr-2">Status</th>
-                          <th className="py-2">Created by</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {(accDash?.recentInvoices || []).map((inv: any, idx: number) => (
-                          <tr key={inv.id}>
-                            <td className="py-2 pr-2 text-slate-500">{idx + 1}</td>
-                            <td className="py-2 pr-2 whitespace-nowrap">{formatDate(inv.invoiceDate)}</td>
-                            <td className="py-2 pr-2 font-semibold text-slate-900">{inv.invoiceNumber}</td>
-                            <td className="py-2 pr-2">{inv.customerName}</td>
-                            <td className="py-2 pr-2 text-right font-medium">{formatINR(inv.totalAmount)}</td>
-                            <td className="py-2 pr-2">
-                              <Badge
-                                variant={
-                                  inv.status === "PAID"
-                                    ? "success"
-                                    : inv.status === "PARTIAL"
-                                      ? "info"
-                                      : "warning"
-                                }
-                              >
-                                {inv.status}
-                              </Badge>
-                            </td>
-                            <td className="py-2 text-slate-600">{inv.createdBy?.name || "Admin"}</td>
-                          </tr>
-                        ))}
-                        {(!accDash?.recentInvoices || accDash.recentInvoices.length === 0) && (
-                          <tr>
-                            <td colSpan={7} className="py-6 text-center text-slate-400">
-                              No sales invoices yet.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </Card>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      {tab === "ACCOUNTS" && <OrgAccountsSection isAdmin={isAdmin} />}
 
       {tab === "USERS" && isAdmin && (
         <div className="space-y-3">

@@ -413,6 +413,8 @@ model Payment {
   chequeStatus   String?
   referenceNo    String?
   notes          String?
+  accountId      String?
+  accountName    String?
   paymentDate    DateTime  @default(now())
   createdById    String?
   createdBy      User?     @relation(fields: [createdById], references: [id])
@@ -464,4 +466,38 @@ model DayClosing {
 model Sequence {
   key   String @id
   value Int    @default(0)
+}
+
+model FinancialAccount {
+  id                String   @id @default(cuid())
+  organizationId    String   @default("default")
+  accountNumber     String
+  accountName       String
+  parentAccountName String?
+  openingBalance    Float    @default(0)
+  balance           Float    @default(0)
+  createdById       String?
+  createdByName     String   @default("Admin")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([organizationId])
+}
+
+model AccountDeposit {
+  id                String   @id @default(cuid())
+  organizationId    String   @default("default")
+  depositDate       DateTime @default(now())
+  referenceNo       String?
+  debitAccountId    String?
+  debitAccountName  String?
+  creditAccountId   String
+  creditAccountName String
+  amount            Float
+  notes             String?
+  createdById       String?
+  createdByName     String   @default("Admin")
+  createdAt         DateTime @default(now())
+
+  @@index([organizationId, depositDate])
 }

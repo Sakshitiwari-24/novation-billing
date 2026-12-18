@@ -795,4 +795,251 @@ router.get("/dashboard", requireAuth, async (req, res) => {
   });
 });
 
+// ==================== ACCOUNTS LIST ====================
+router.get("/list", requireAuth, async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const accounts = await prisma.financialAccount.findMany({
+    where: { organizationId: orgId },
+    orderBy: { createdAt: "desc" },
+  });
+  res.json({ accounts });
+});
+
+router.post(
+  "/list",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "ACCOUNTANT"),
+  validateBody(
+    z.object({
+      accountNumber: z.string().min(1),
+      accountName: z.string().min(1),
+      parentAccountName: z.string().optional().nullable().default(""),
+      openingBalance: z.number().default(0),
+    })
+  ),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const { accountNumber, accountName, parentAccountName, openingBalance } = req.body;
+    const account = await prisma.financialAccount.create({
+      data: {
+        organizationId: orgId,
+        accountNumber: accountNumber.trim(),
+        accountName: accountName.trim(),
+        parentAccountName: parentAccountName?.trim() || null,
+        openingBalance,
+        balance: openingBalance,
+        createdById: req.user!.id,
+        createdByName: req.user!.name,
+      },
+    });
+    await logAudit({
+      organizationId: orgId,
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "CREATE",
+      entity: "FINANCIAL_ACCOUNT",
+      entityId: account.id,
+      details: { accountNumber: account.accountNumber, accountName: account.accountName },
+    });
+    res.status(201).json({ account });
+  }
+);
+
+router.delete("/list/:id", requireAuth, requireRoles("ADMIN"), async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const id = String(req.params.id);
+  const existing = await prisma.financialAccount.findFirst({
+    where: { id, organizationId: orgId },
+  });
+  if (!existing) return res.status(404).json({ error: "Account not found" });
+  await prisma.financialAccount.delete({ where: { id } });
+  res.json({ deleted: true });
+});
+
+// ==================== DEPOSIT LIST ====================
+router.get("/deposits", requireAuth, async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const { date, debitAccountId, creditAccountId, userId } = req.query;
+  const where: Record<string, unknown> = { organizationId: orgId };
+  if (debitAccountId) where.debitAccountId = String(debitAccountId);
+  if (creditAccountId) where.creditAccountId = String(creditAccountId);
+  if (userId) where.createdById = String(userId);
+  if (date) {
+    const start = new Date(String(date));
+    const end = new Date(String(date) + "T23:59:59.999Z");
+    where.depositDate = { gte: start, lte: end };
+  }
+  const deposits = await prisma.accountDeposit.findMany({
+    where,
+    orderBy: { depositDate: "desc" },
+    take: 200,
+  });
+  res.json({ deposits });
+});
+
+router.post(
+  "/deposits",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "ACCOUNTANT"),
+  validateBody(
+    z.object({
+      depositDate: z.string().optional(),
+      referenceNo: z.string().optional().nullable(),
+      debitAccountId: z.string().optional().nullable(),
+      creditAccountId: z.string().min(1),
+      amount: z.number().positive(),
+      notes: z.string().optional().nullable(),
+    })
+  ),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const { depositDate, referenceNo, debitAccountId, creditAccountId, amount, notes } = req.body;
+
+    const creditAcc = await prisma.financialAccount.findFirst({
+      where: { id: creditAccountId, organizationId: orgId },
+    });
+    if (!creditAcc) return res.status(404).json({ error: "Credit account not found" });
+
+    let debitAcc = null;
+    if (debitAccountId) {
+      debitAcc = await prisma.financialAccount.findFirst({
+        where: { id: debitAccountId, organizationId: orgId },
+      });
+      if (!debitAcc) return res.status(404).json({ error: "Debit account not found" });
+    }
+
+    const deposit = await prisma.$transaction(async (tx) => {
+      const created = await tx.accountDeposit.create({
+        data: {
+          organizationId: orgId,
+          depositDate: depositDate ? new Date(depositDate) : new Date(),
+          referenceNo: referenceNo?.trim() || null,
+          debitAccountId: debitAcc?.id || null,
+          debitAccountName: debitAcc?.accountName || null,
+          creditAccountId: creditAcc.id,
+          creditAccountName: creditAcc.accountName,
+          amount,
+          notes: notes?.trim() || null,
+          createdById: req.user!.id,
+          createdByName: req.user!.name,
+        },
+      });
+      await tx.financialAccount.update({
+        where: { id: creditAcc.id },
+        data: { balance: { increment: amount } },
+      });
+      if (debitAcc) {
+        await tx.financialAccount.update({
+          where: { id: debitAcc.id },
+          data: { balance: { decrement: amount } },
+        });
+      }
+      return created;
+    });
+
+    res.status(201).json({ deposit });
+  }
+);
+
+router.delete("/deposits/:id", requireAuth, requireRoles("ADMIN"), async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const id = String(req.params.id);
+  const existing = await prisma.accountDeposit.findFirst({
+    where: { id, organizationId: orgId },
+  });
+  if (!existing) return res.status(404).json({ error: "Deposit not found" });
+
+  await prisma.$transaction(async (tx) => {
+    await tx.financialAccount.update({
+      where: { id: existing.creditAccountId },
+      data: { balance: { decrement: existing.amount } },
+    });
+    if (existing.debitAccountId) {
+      await tx.financialAccount.update({
+        where: { id: existing.debitAccountId },
+        data: { balance: { increment: existing.amount } },
+      });
+    }
+    await tx.accountDeposit.delete({ where: { id } });
+  });
+  res.json({ deleted: true });
+});
+
+// ==================== CASH TRANSACTIONS + LINK ACCOUNT ====================
+router.get("/transactions", requireAuth, async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const { from, to, userId } = req.query;
+  const where: Record<string, unknown> = { organizationId: orgId };
+  if (userId) where.createdById = String(userId);
+  if (from || to) {
+    where.paymentDate = {
+      ...(from ? { gte: new Date(String(from)) } : {}),
+      ...(to ? { lte: new Date(String(to) + "T23:59:59.999Z") } : {}),
+    };
+  }
+  const [payments, users] = await Promise.all([
+    prisma.payment.findMany({
+      where,
+      select: {
+        id: true,
+        paymentDate: true,
+        receiptNumber: true,
+        mode: true,
+        amount: true,
+        notes: true,
+        accountId: true,
+        accountName: true,
+        createdById: true,
+        createdBy: { select: { id: true, name: true } },
+      },
+      orderBy: { paymentDate: "desc" },
+      take: 250,
+    }),
+    prisma.user.findMany({
+      where: { organizationId: orgId },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    }),
+  ]);
+  res.json({
+    transactions: payments.map((p) => ({
+      id: p.id,
+      date: p.paymentDate,
+      paymentCode: p.receiptNumber,
+      paymentType: p.mode === "CASH" ? "CASH" : "ONLINE",
+      payment: p.amount,
+      note: p.notes || "",
+      createdBy: p.createdBy?.name || "Admin",
+      accountId: p.accountId || "",
+      accountName: p.accountName || (p.mode === "CASH" ? "CASH" : ""),
+    })),
+    users,
+  });
+});
+
+router.patch(
+  "/transactions/:id/link-account",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "ACCOUNTANT"),
+  validateBody(z.object({ accountId: z.string().min(1) })),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const id = String(req.params.id);
+    const [payment, account] = await Promise.all([
+      prisma.payment.findFirst({ where: { id, organizationId: orgId } }),
+      prisma.financialAccount.findFirst({
+        where: { id: req.body.accountId, organizationId: orgId },
+      }),
+    ]);
+    if (!payment || !account) {
+      return res.status(404).json({ error: "Payment or Account not found" });
+    }
+    const updated = await prisma.payment.update({
+      where: { id },
+      data: { accountId: account.id, accountName: account.accountName },
+    });
+    res.json({ payment: updated });
+  }
+);
+
 export default router;
