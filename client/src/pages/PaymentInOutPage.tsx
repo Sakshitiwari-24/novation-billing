@@ -340,9 +340,19 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block font-medium text-slate-700">
-                    Bank / Cash Account (Optional)
-                  </label>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="block font-medium text-slate-700">
+                      Bank / Cash Account
+                    </label>
+                    {accounts.length === 0 && (
+                      <a
+                        href="/settings"
+                        className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                      >
+                        + Add Account in Organization Settings
+                      </a>
+                    )}
+                  </div>
                   <Select
                     value={selectedAccountId}
                     onChange={(e) => setSelectedAccountId(e.target.value)}

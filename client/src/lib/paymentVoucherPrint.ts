@@ -214,6 +214,7 @@ export function printPaymentVoucher(payment: any, shop: ShopProfile | null | und
           <tr><td class="lbl">${isReceipt ? "Receipt No." : "Voucher No."}</td><td><strong>${esc(payment.receiptNumber)}</strong></td></tr>
           <tr><td class="lbl">${isReceipt ? "Receipt Date" : "Payment Date"}</td><td>${esc(formatDate(payment.paymentDate))}</td></tr>
           <tr><td class="lbl">Payment Mode</td><td>${esc(payment.mode || "-")}</td></tr>
+          ${payment.accountName ? `<tr><td class="lbl">Bank / A/c</td><td>${esc(payment.accountName)}</td></tr>` : ""}
           ${payment.referenceNo ? `<tr><td class="lbl">Ref / UTR #</td><td>${esc(payment.referenceNo)}</td></tr>` : ""}
           ${payment.chequeNumber ? `<tr><td class="lbl">Cheque #</td><td>${esc(payment.chequeNumber)}${payment.chequeBank ? ` (${esc(payment.chequeBank)})` : ""}</td></tr>` : ""}
         </table>

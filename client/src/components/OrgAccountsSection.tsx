@@ -61,7 +61,9 @@ export function OrgAccountsSection({ isAdmin }: { isAdmin: boolean }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-slate-900">Accounts List</h3>
-            <p className="text-xs text-slate-500">View / Search Organization Bank &amp; Cash Accounts</p>
+            <p className="text-xs text-slate-500">
+              Add bank &amp; cash accounts here so they can be selected in Payment In, Payment Out, and Deposit List.
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-56">
