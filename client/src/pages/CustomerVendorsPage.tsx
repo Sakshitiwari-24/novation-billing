@@ -231,7 +231,15 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
       header: "Actions",
       cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button size="sm" variant="outline" onClick={() => openCustomerLedger(row.original)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={(e) => {
+              e.stopPropagation();
+              openCustomerLedger(row.original);
+            }}
+          >
             <BookOpen className="h-3.5 w-3.5 text-indigo-600" /> Ledger
           </Button>
           <Button
@@ -288,6 +296,20 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
       accessorKey: "totalDue",
       header: "Total Due",
       cell: ({ row }) => <span className="font-bold">{formatINR(row.original.totalDue)}</span>,
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: ({ row }) => (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openCustomerLedger(row.original)}
+        >
+          <BookOpen className="h-3.5 w-3.5 text-indigo-600" /> Ledger
+        </Button>
+      ),
     },
   ];
 
@@ -364,7 +386,15 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
       header: "Actions",
       cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button size="sm" variant="outline" onClick={() => openVendorLedger(row.original)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={(e) => {
+              e.stopPropagation();
+              openVendorLedger(row.original);
+            }}
+          >
             <BookOpen className="h-3.5 w-3.5 text-indigo-600" /> Ledger
           </Button>
           <Button
@@ -654,6 +684,13 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
                       </td>
                     </tr>
                   ))}
+                  {ledgerData.rows.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-slate-400">
+                        No ledger transactions found.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
