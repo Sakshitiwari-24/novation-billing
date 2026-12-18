@@ -415,6 +415,9 @@ model Payment {
   notes          String?
   accountId      String?
   accountName    String?
+  approvalStatus String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  approvedByName String?
+  approvedAt     DateTime?
   paymentDate    DateTime  @default(now())
   createdById    String?
   createdBy      User?     @relation(fields: [createdById], references: [id])

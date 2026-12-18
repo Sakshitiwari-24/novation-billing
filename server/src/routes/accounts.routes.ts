@@ -12,10 +12,14 @@ const router = Router();
 
 // Payments list
 router.get("/payments", requireAuth, async (req, res) => {
-  const { partyType, mode, from, to } = req.query;
+  const { partyType, mode, from, to, advanceOnly } = req.query;
   const where: Record<string, unknown> = { organizationId: req.user!.organizationId };
   if (partyType) where.partyType = String(partyType);
   if (mode) where.mode = String(mode);
+  if (advanceOnly === "true") {
+    where.invoiceId = null;
+    where.purchaseId = null;
+  }
   if (from || to) {
     where.paymentDate = {
       ...(from ? { gte: new Date(String(from)) } : {}),
@@ -1060,6 +1064,137 @@ router.patch(
       data: { accountId: account.id, accountName: account.accountName },
     });
     res.json({ payment: updated });
+  }
+);
+
+// Approve or Reject a payment (ADMIN / SUPER_ADMIN only)
+router.patch(
+  "/payments/:id/approval",
+  requireAuth,
+  requireRoles("ADMIN"),
+  validateBody(z.object({ status: z.enum(["APPROVED", "REJECTED"]) })),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const id = String(req.params.id);
+    const existing = await prisma.payment.findFirst({
+      where: { id, organizationId: orgId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Payment not found" });
+    }
+    const updated = await prisma.payment.update({
+      where: { id },
+      data: {
+        approvalStatus: req.body.status,
+        approvedByName: req.user!.name,
+        approvedAt: new Date(),
+      },
+    });
+    await logAudit({
+      organizationId: orgId,
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "UPDATE",
+      entity: "PAYMENT",
+      entityId: id,
+      details: { receiptNumber: existing.receiptNumber, approvalStatus: req.body.status },
+    });
+    res.json({ payment: updated });
+  }
+);
+
+// Delete a payment (once APPROVED by Admin, only Admin can delete it)
+router.delete(
+  "/payments/:id",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const id = String(req.params.id);
+    const payment = await prisma.payment.findFirst({
+      where: { id, organizationId: orgId },
+    });
+    if (!payment) {
+      return res.status(404).json({ error: "Payment not found" });
+    }
+    const isAdmin = req.user!.role === "ADMIN" || req.user!.role === "SUPER_ADMIN";
+    if (payment.approvalStatus === "APPROVED" && !isAdmin) {
+      return res.status(403).json({
+        error: "Approved payments can only be deleted by Admin.",
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (payment.partyType === "CUSTOMER" && payment.customerId) {
+        await tx.customer.update({
+          where: { id: payment.customerId },
+          data: { currentBalance: { increment: payment.amount } },
+        });
+      } else if (payment.partyType === "VENDOR" && payment.vendorId) {
+        await tx.vendor.update({
+          where: { id: payment.vendorId },
+          data: { currentBalance: { increment: payment.amount } },
+        });
+      }
+
+      if (payment.accountId) {
+        await tx.financialAccount.update({
+          where: { id: payment.accountId },
+          data: {
+            balance:
+              payment.direction === "IN"
+                ? { decrement: payment.amount }
+                : { increment: payment.amount },
+          },
+        });
+      }
+
+      if (payment.invoiceId) {
+        const inv = await tx.invoice.findUnique({ where: { id: payment.invoiceId } });
+        if (inv) {
+          const newPaid = Math.max(0, round2(inv.paidAmount - payment.amount));
+          const newBal = round2(inv.totalAmount - newPaid);
+          await tx.invoice.update({
+            where: { id: inv.id },
+            data: {
+              paidAmount: newPaid,
+              balanceAmount: newBal,
+              status: newBal <= 0 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID",
+            },
+          });
+        }
+      }
+
+      if (payment.purchaseId) {
+        const pur = await tx.purchase.findUnique({ where: { id: payment.purchaseId } });
+        if (pur) {
+          const newPaid = Math.max(0, round2(pur.paidAmount - payment.amount));
+          const newBal = round2(pur.totalAmount - newPaid);
+          await tx.purchase.update({
+            where: { id: pur.id },
+            data: {
+              paidAmount: newPaid,
+              balanceAmount: newBal,
+              status: newBal <= 0 ? "PAID" : newPaid > 0 ? "PARTIAL" : "RECEIVED",
+            },
+          });
+        }
+      }
+
+      await tx.payment.delete({ where: { id } });
+    });
+
+    await logAudit({
+      organizationId: orgId,
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "DELETE",
+      entity: "PAYMENT",
+      entityId: id,
+      details: { receiptNumber: payment.receiptNumber, amount: payment.amount },
+    });
+
+    res.json({ deleted: true });
   }
 );
 

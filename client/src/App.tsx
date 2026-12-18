@@ -74,6 +74,9 @@ const AdminPanelPage = lazy(() =>
 const DepositListPage = lazy(() =>
   import("@/pages/DepositListPage").then((m) => ({ default: m.DepositListPage }))
 );
+const AdvancePage = lazy(() =>
+  import("@/pages/AdvancePage").then((m) => ({ default: m.AdvancePage }))
+);
 
 function PageLoader() {
   return (
@@ -152,6 +155,7 @@ export function App() {
             <Route path="/purchases" element={<ProtectedRoute><PurchasesPage /></ProtectedRoute>} />
             <Route path="/payment-in" element={<ProtectedRoute><PaymentInOutPage modeType="IN" /></ProtectedRoute>} />
             <Route path="/payment-out" element={<ProtectedRoute><PaymentInOutPage modeType="OUT" /></ProtectedRoute>} />
+            <Route path="/advance" element={<ProtectedRoute><AdvancePage /></ProtectedRoute>} />
             <Route path="/accounts" element={<ProtectedRoute><AccountsPage /></ProtectedRoute>} />
             <Route path="/deposits" element={<ProtectedRoute><DepositListPage /></ProtectedRoute>} />
             <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />

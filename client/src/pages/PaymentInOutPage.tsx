@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { Plus, Printer, Search, X, Download } from "lucide-react";
+import { Plus, Printer, Search, X, Download, CheckCircle2, XCircle, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
@@ -18,7 +18,8 @@ interface UnpaidBill {
 }
 
 export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
-  const { shop } = useAuth();
+  const { shop, user } = useAuth();
+  const isAdmin = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
   const isPaymentIn = modeType === "IN";
   const partyType = isPaymentIn ? "CUSTOMER" : "VENDOR";
   const location = useLocation();
@@ -200,13 +201,89 @@ export function PaymentInOutPage({ modeType }: { modeType: "IN" | "OUT" }) {
     },
     { accessorKey: "referenceNo", header: "Ref #", cell: ({ row }) => row.original.referenceNo || "-" },
     {
+      accessorKey: "approvalStatus",
+      header: "Status",
+      cell: ({ row }) => {
+        const st = row.original.approvalStatus || "PENDING";
+        return (
+          <Badge
+            variant={st === "APPROVED" ? "success" : st === "REJECTED" ? "danger" : "warning"}
+          >
+            {st}
+          </Badge>
+        );
+      },
+    },
+    {
       id: "actions",
-      header: "Receipt",
-      cell: ({ row }) => (
-        <Button size="sm" variant="outline" onClick={() => setReceiptPrint(row.original)}>
-          <Printer className="h-3.5 w-3.5" />
-        </Button>
-      ),
+      header: "Actions",
+      cell: ({ row }) => {
+        const p = row.original;
+        const st = p.approvalStatus || "PENDING";
+        const canDelete = st !== "APPROVED" || isAdmin;
+        return (
+          <div className="flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setReceiptPrint(p)}
+              title="Print Receipt"
+            >
+              <Printer className="h-3.5 w-3.5" />
+            </Button>
+            {isAdmin && st !== "APPROVED" && (
+              <Button
+                size="sm"
+                variant="outline"
+                title="Approve Payment"
+                onClick={async () => {
+                  await api(`/accounts/payments/${p.id}/approval`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ status: "APPROVED" }),
+                  });
+                  await load();
+                }}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              </Button>
+            )}
+            {isAdmin && st !== "REJECTED" && (
+              <Button
+                size="sm"
+                variant="outline"
+                title="Reject Payment"
+                onClick={async () => {
+                  await api(`/accounts/payments/${p.id}/approval`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ status: "REJECTED" }),
+                  });
+                  await load();
+                }}
+              >
+                <XCircle className="h-3.5 w-3.5 text-amber-600" />
+              </Button>
+            )}
+            {canDelete && (
+              <Button
+                size="sm"
+                variant="outline"
+                title="Delete Payment"
+                onClick={async () => {
+                  if (!window.confirm(`Delete payment ${p.receiptNumber}?`)) return;
+                  try {
+                    await api(`/accounts/payments/${p.id}`, { method: "DELETE" });
+                    await load();
+                  } catch (err: any) {
+                    alert(err?.message || "Failed to delete payment.");
+                  }
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+              </Button>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
