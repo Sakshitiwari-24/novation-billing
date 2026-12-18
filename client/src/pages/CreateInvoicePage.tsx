@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { UserPlus, PauseCircle, CheckCircle2, PlayCircle, Printer, Plus, Trash2 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, readApiCache } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatINR } from "@/lib/format";
 import { Button, Input, Select, Card, Dialog } from "@/components/ui";
@@ -22,8 +22,15 @@ export function CreateInvoicePage() {
   const sourceInvoice = editInvoice || duplicateFrom;
   const isEditing = Boolean(editInvoice?.id);
 
-  const [items, setItems] = useState<any[]>([]);
-  const [customers, setCustomers] = useState<any[]>([]);
+  const [items, setItems] = useState<any[]>(
+    () => readApiCache<{ items: any[] }>("/inventory/items")?.items || []
+  );
+  const [customers, setCustomers] = useState<any[]>(
+    () =>
+      readApiCache<{ customers: any[] }>("/customers")?.customers ||
+      readApiCache<{ customers: any[] }>("/customers?search=")?.customers ||
+      []
+  );
   const [heldBills, setHeldBills] = useState<any[]>([]);
 
   const [invoiceType, setInvoiceType] = useState<"" | "REGULAR" | "BILL_OF_SUPPLY">("");
@@ -62,19 +69,19 @@ export function CreateInvoicePage() {
 
   const loadData = async () => {
     const [itRes, cuRes, heldRes, nextRes] = await Promise.all([
-      api<{ items: any[] }>("/inventory/items"),
-      api<{ customers: any[] }>("/customers"),
-      api<{ invoices: any[] }>("/sales?status=HELD"),
+      api<{ items: any[] }>("/inventory/items").catch(() => null),
+      api<{ customers: any[] }>("/customers").catch(() => null),
+      api<{ invoices: any[] }>("/sales?status=HELD").catch(() => null),
       !isEditing
         ? api<{ nextNumber: string }>(
             `/sales/next-number?invoiceType=${encodeURIComponent(invoiceType || "REGULAR")}`
-          )
+          ).catch(() => null)
         : Promise.resolve(null),
     ]);
-    setItems(itRes.items);
-    setCustomers(cuRes.customers);
-    setHeldBills(heldRes.invoices);
-    if (nextRes && !isEditing) {
+    if (itRes?.items) setItems(itRes.items);
+    if (cuRes?.customers) setCustomers(cuRes.customers);
+    if (heldRes?.invoices) setHeldBills(heldRes.invoices);
+    if (nextRes?.nextNumber && !isEditing) {
       setCustomInvoiceNumber(nextRes.nextNumber);
     }
   };
@@ -614,8 +621,8 @@ export function CreateInvoicePage() {
         onClose={() => setQuickCustOpen(false)}
         defaultCompanyType="CUSTOMER"
         onSaved={async (created) => {
-          await loadData();
           if (created?.id) {
+            setCustomers((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
             setSelectedCustomerId(created.id);
             setCustomerName(created.name || "");
             setCustomerPhone(created.phone || "");
@@ -623,6 +630,7 @@ export function CreateInvoicePage() {
             setCustomerState(created.state || "");
             setCustomerStateCode(created.stateCode || "");
           }
+          await loadData();
         }}
       />
 
