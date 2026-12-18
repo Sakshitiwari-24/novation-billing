@@ -8,6 +8,7 @@
     "start": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
+    "vercel:prep": "node -e \"const fs=require('fs'),p='prisma/schema.prisma';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('provider = \\\"sqlite\\\"','provider = \\\"postgresql\\\"'));\" && prisma generate && prisma db push --skip-generate",
     "prisma:seed": "tsx prisma/seed.ts",
     "test": "tsx --test src/tests/api.test.ts"
   },
