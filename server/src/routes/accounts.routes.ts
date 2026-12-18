@@ -519,6 +519,7 @@ const expenseSchema = z.object({
   description: z.string().min(2),
   amount: z.number().positive(),
   mode: z.enum(["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"]).default("CASH"),
+  accountId: z.string().optional().nullable(),
   referenceNo: z.string().optional().nullable(),
   expenseDate: z.string().optional().nullable(),
 });
@@ -531,9 +532,19 @@ router.post(
   async (req, res) => {
     const body = req.body as z.infer<typeof expenseSchema>;
     const orgId = req.user!.organizationId;
+    const linkedAccount = body.accountId
+      ? await prisma.financialAccount.findFirst({
+          where: { id: body.accountId, organizationId: orgId },
+        })
+      : null;
+
+    if (body.accountId && !linkedAccount) {
+      return res.status(404).json({ error: "Selected bank account not found" });
+    }
+
     const expense = await prisma.$transaction(async (tx) => {
       const expenseNumber = await nextDocumentNumber(tx, "EXP", orgId);
-      return tx.expense.create({
+      const created = await tx.expense.create({
         data: {
           organizationId: orgId,
           expenseNumber,
@@ -541,11 +552,22 @@ router.post(
           description: body.description,
           amount: body.amount,
           mode: body.mode,
+          accountId: linkedAccount?.id || null,
+          accountName: linkedAccount?.accountName || null,
           referenceNo: body.referenceNo || null,
           expenseDate: body.expenseDate ? new Date(body.expenseDate) : new Date(),
           createdById: req.user!.id,
         },
       });
+
+      if (linkedAccount) {
+        await tx.financialAccount.update({
+          where: { id: linkedAccount.id },
+          data: { balance: { decrement: body.amount } },
+        });
+      }
+
+      return created;
     });
 
     await logAudit({
@@ -554,10 +576,51 @@ router.post(
       action: "CREATE",
       entity: "EXPENSE",
       entityId: expense.id,
-      details: { expenseNumber: expense.expenseNumber, amount: expense.amount },
+      details: {
+        expenseNumber: expense.expenseNumber,
+        amount: expense.amount,
+        accountName: expense.accountName,
+      },
     });
 
     res.status(201).json({ expense });
+  }
+);
+
+router.delete(
+  "/expenses/:id",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER"),
+  async (req, res) => {
+    const orgId = req.user!.organizationId;
+    const id = String(req.params.id);
+    const existing = await prisma.expense.findFirst({
+      where: { id, organizationId: orgId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Expense not found" });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (existing.accountId) {
+        await tx.financialAccount.update({
+          where: { id: existing.accountId },
+          data: { balance: { increment: existing.amount } },
+        });
+      }
+      await tx.expense.delete({ where: { id } });
+    });
+
+    await logAudit({
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "DELETE",
+      entity: "EXPENSE",
+      entityId: id,
+      details: { expenseNumber: existing.expenseNumber, amount: existing.amount },
+    });
+
+    res.json({ deleted: true });
   }
 );
 

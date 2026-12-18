@@ -10,14 +10,11 @@ import type { ColumnDef } from "@tanstack/react-table";
 
 export function AccountsPage() {
   const { shop } = useAuth();
-  const [tab, setTab] = useState<"PAYMENTS" | "EXPENSES" | "CASHBOOK" | "BANKBOOK" | "DAYEND">(
+  const [tab, setTab] = useState<"PAYMENTS" | "CASHBOOK" | "BANKBOOK" | "DAYEND">(
     "PAYMENTS"
   );
   const [payments, setPayments] = useState<any[]>(
     () => readApiCache<{ payments: any[] }>("/accounts/payments")?.payments || []
-  );
-  const [expenses, setExpenses] = useState<any[]>(
-    () => readApiCache<{ expenses: any[] }>("/accounts/expenses")?.expenses || []
   );
   const [bookData, setBookData] = useState<any | null>(null);
   const [dayEndData, setDayEndData] = useState<any | null>(null);
@@ -44,14 +41,6 @@ export function AccountsPage() {
     notes: "",
   });
 
-  const [expOpen, setExpOpen] = useState(false);
-  const [expForm, setExpForm] = useState({
-    category: "TRANSPORT",
-    description: "",
-    amount: 0,
-    mode: "CASH",
-  });
-
   const [actualCash, setActualCash] = useState(0);
   const [closingNotes, setClosingNotes] = useState("");
   const [receiptPrint, setReceiptPrint] = useState<any | null>(null);
@@ -75,9 +64,6 @@ export function AccountsPage() {
       if (tab === "PAYMENTS") {
         const res = await api<{ payments: any[] }>("/accounts/payments");
         setPayments(res.payments || []);
-      } else if (tab === "EXPENSES") {
-        const res = await api<{ expenses: any[] }>("/accounts/expenses");
-        setExpenses(res.expenses || []);
       } else if (tab === "CASHBOOK") {
         setBookData(await api("/accounts/cash-bank-book?book=CASH"));
       } else if (tab === "BANKBOOK") {
@@ -108,19 +94,6 @@ export function AccountsPage() {
       }),
     });
     setPayOpen(false);
-    load();
-  };
-
-  const handleSaveExpense = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await api("/accounts/expenses", {
-      method: "POST",
-      body: JSON.stringify({
-        ...expForm,
-        amount: Number(expForm.amount),
-      }),
-    });
-    setExpOpen(false);
     load();
   };
 
@@ -187,23 +160,6 @@ export function AccountsPage() {
     },
   ];
 
-  const expenseCols: ColumnDef<any>[] = [
-    { accessorKey: "expenseNumber", header: "Exp #" },
-    {
-      accessorKey: "expenseDate",
-      header: "Date",
-      cell: ({ row }) => formatDate(row.original.expenseDate),
-    },
-    { accessorKey: "category", header: "Category" },
-    { accessorKey: "description", header: "Description" },
-    { accessorKey: "mode", header: "Mode" },
-    {
-      accessorKey: "amount",
-      header: "Amount",
-      cell: ({ row }) => <span className="font-semibold text-rose-600">{formatINR(row.original.amount)}</span>,
-    },
-  ];
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -211,7 +167,6 @@ export function AccountsPage() {
           {(
             [
               { id: "PAYMENTS", label: "Payments" },
-              { id: "EXPENSES", label: "Expenses" },
               { id: "CASHBOOK", label: "Cash Book" },
               { id: "BANKBOOK", label: "Bank / UPI Book" },
               { id: "DAYEND", label: "Day-End Closing" },
@@ -247,16 +202,6 @@ export function AccountsPage() {
                   Notes: p.notes || "",
                 }));
                 exportToExcel(rows, `Novation_Payments_${today}`, "Payments");
-              } else if (tab === "EXPENSES") {
-                const rows = expenses.map((ex: any) => ({
-                  ExpenseNumber: ex.expenseNumber,
-                  Date: formatDate(ex.expenseDate),
-                  Category: ex.category,
-                  Description: ex.description,
-                  Mode: ex.mode,
-                  Amount: ex.amount,
-                }));
-                exportToExcel(rows, `Novation_Expenses_${today}`, "Expenses");
               } else if (tab === "CASHBOOK" || tab === "BANKBOOK") {
                 const rows = (bookData?.entries || []).map((e: any) => ({
                   Date: formatDate(e.date),
@@ -292,9 +237,6 @@ export function AccountsPage() {
           <Button size="sm" onClick={() => setPayOpen(true)}>
             <Plus className="h-4 w-4" /> Record Payment
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setExpOpen(true)}>
-            <Plus className="h-4 w-4" /> Add Expense
-          </Button>
         </div>
       </div>
 
@@ -312,7 +254,6 @@ export function AccountsPage() {
       )}
 
       {tab === "PAYMENTS" && <DataTable data={payments} columns={paymentCols} />}
-      {tab === "EXPENSES" && <DataTable data={expenses} columns={expenseCols} />}
 
       {(tab === "CASHBOOK" || tab === "BANKBOOK") && bookData && (
         <div className="space-y-4">
@@ -504,50 +445,6 @@ export function AccountsPage() {
           />
           <Button type="submit" className="w-full">
             Save Payment (Auto-Adjust Oldest Bills)
-          </Button>
-        </form>
-      </Dialog>
-
-      {/* Expense Modal */}
-      <Dialog open={expOpen} onClose={() => setExpOpen(false)} title="Add Expense">
-        <form onSubmit={handleSaveExpense} className="space-y-3 text-xs">
-          <Select
-            value={expForm.category}
-            onChange={(e) => setExpForm({ ...expForm, category: e.target.value })}
-          >
-            <option value="RENT">Shop Rent</option>
-            <option value="SALARY">Staff Salary</option>
-            <option value="TRANSPORT">Transport / Loading</option>
-            <option value="ELECTRICITY">Electricity / Utilities</option>
-            <option value="MAINTENANCE">Maintenance</option>
-            <option value="MISC">Miscellaneous</option>
-          </Select>
-          <Input
-            placeholder="Description *"
-            value={expForm.description}
-            onChange={(e) => setExpForm({ ...expForm, description: e.target.value })}
-            required
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <Input
-              type="number"
-              min={1}
-              placeholder="Amount (₹)"
-              value={expForm.amount}
-              onChange={(e) => setExpForm({ ...expForm, amount: Number(e.target.value) })}
-              required
-            />
-            <Select
-              value={expForm.mode}
-              onChange={(e) => setExpForm({ ...expForm, mode: e.target.value })}
-            >
-              <option value="CASH">Cash</option>
-              <option value="UPI">UPI</option>
-              <option value="BANK_TRANSFER">Bank Transfer</option>
-            </Select>
-          </div>
-          <Button type="submit" className="w-full">
-            Save Expense
           </Button>
         </form>
       </Dialog>

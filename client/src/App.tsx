@@ -61,6 +61,9 @@ const PaymentInOutPage = lazy(() =>
 const AccountsPage = lazy(() =>
   import("@/pages/AccountsPage").then((m) => ({ default: m.AccountsPage }))
 );
+const ExpensesPage = lazy(() =>
+  import("@/pages/ExpensesPage").then((m) => ({ default: m.ExpensesPage }))
+);
 const ReportsPage = lazy(() =>
   import("@/pages/ReportsPage").then((m) => ({ default: m.ReportsPage }))
 );
@@ -139,6 +142,7 @@ export function App() {
             <Route path="/payment-in" element={<ProtectedRoute><PaymentInOutPage modeType="IN" /></ProtectedRoute>} />
             <Route path="/payment-out" element={<ProtectedRoute><PaymentInOutPage modeType="OUT" /></ProtectedRoute>} />
             <Route path="/advance" element={<ProtectedRoute><AdvancePage /></ProtectedRoute>} />
+            <Route path="/expenses" element={<ProtectedRoute><ExpensesPage /></ProtectedRoute>} />
             <Route path="/accounts" element={<ProtectedRoute><AccountsPage /></ProtectedRoute>} />
             <Route path="/deposits" element={<ProtectedRoute><DepositListPage /></ProtectedRoute>} />
             <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />

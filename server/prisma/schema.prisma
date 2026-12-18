@@ -436,6 +436,8 @@ model Expense {
   description    String
   amount         Float
   mode           String   @default("CASH")
+  accountId      String?
+  accountName    String?
   referenceNo    String?
   expenseDate    DateTime @default(now())
   createdById    String?
@@ -504,3 +506,4 @@ model AccountDeposit {
 
   @@index([organizationId, depositDate])
 }
+

@@ -99,6 +99,67 @@ function amountInWordsWithPaise(amount: number): string {
 
 const UT_CODES = new Set(["04", "07", "25", "26", "31", "34", "35", "38"]);
 
+interface PdfImageData {
+  dataUrl: string;
+  format: "PNG" | "JPEG";
+  width: number;
+  height: number;
+}
+
+async function loadImageForPdf(url?: string | null): Promise<PdfImageData | null> {
+  if (!url || typeof window === "undefined") return null;
+  const src = url.trim();
+  if (!src) return null;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (!src.startsWith("data:")) {
+      img.crossOrigin = "anonymous";
+    }
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(null);
+          return;
+        }
+        // Rasterize via canvas so PNG/JPEG/WEBP/SVG all become reliable PNGs for jsPDF
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/png");
+        resolve({ dataUrl, format: "PNG", width: w, height: h });
+      } catch {
+        // Fallback if canvas is tainted by CORS on an external URL
+        if (src.startsWith("data:image/jpeg") || src.startsWith("data:image/jpg")) {
+          resolve({ dataUrl: src, format: "JPEG", width: 200, height: 200 });
+        } else if (src.startsWith("data:image/png")) {
+          resolve({ dataUrl: src, format: "PNG", width: 200, height: 200 });
+        } else {
+          resolve(null);
+        }
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function fitInsideBox(imgW: number, imgH: number, maxW: number, maxH: number) {
+  const ratio = Math.min(maxW / imgW, maxH / imgH);
+  return {
+    w: imgW * ratio,
+    h: imgH * ratio,
+  };
+}
+
 export interface TallyPdfOptions {
   copyLabel?: InvoiceCopyLabel;
 }
@@ -109,7 +170,11 @@ export async function buildTallyInvoicePdf(
   options: TallyPdfOptions = {}
 ): Promise<{ doc: jsPDF; fileName: string }> {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  const fontFamily = await loadFontsForPdf(doc);
+  const [fontFamily, logoImg, sigImg] = await Promise.all([
+    loadFontsForPdf(doc),
+    loadImageForPdf(shop.logoUrl),
+    loadImageForPdf(shop.signatureUrl),
+  ]);
   const hasRupee = fontFamily === "DejaVuSans";
 
   const margin = 10;
@@ -213,7 +278,16 @@ export async function buildTallyInvoicePdf(
     },
     body: [
       [
-        { content: sellerLines, styles: { fontStyle: "normal" } },
+        {
+          content: sellerLines,
+          styles: {
+            fontStyle: "normal",
+            minCellHeight: logoImg ? 20 : undefined,
+            cellPadding: logoImg
+              ? { top: 2.4, right: 2.2, bottom: 2.2, left: 20.5 }
+              : 2.2,
+          },
+        },
         { content: metaText, styles: { fontStyle: "normal" } },
       ],
       [
@@ -224,6 +298,20 @@ export async function buildTallyInvoicePdf(
     columnStyles: {
       0: { cellWidth: contentWidth * 0.52 },
       1: { cellWidth: contentWidth * 0.48 },
+    },
+    didDrawCell: (data) => {
+      if (
+        logoImg &&
+        data.section === "body" &&
+        data.row.index === 0 &&
+        data.column.index === 0
+      ) {
+        const boxSize = 15.5;
+        const { w, h } = fitInsideBox(logoImg.width, logoImg.height, boxSize, boxSize);
+        const x = data.cell.x + 2.5 + (boxSize - w) / 2;
+        const yPos = data.cell.y + 2.2 + (boxSize - h) / 2;
+        doc.addImage(logoImg.dataUrl, logoImg.format, x, yPos, w, h);
+      }
     },
   });
 
@@ -516,15 +604,49 @@ export async function buildTallyInvoicePdf(
       [{ content: footerTopText, colSpan: 2 }],
       [
         { content: `${declarationText}\n\n${bankDetails}` },
-        {
-          content: `for ${shop.name}\n\n\n\nAuthorised Signatory`,
-          styles: { halign: "right", valign: "bottom", fontStyle: "bold" },
-        },
+        sigImg
+          ? {
+              content: "",
+              styles: {
+                halign: "right",
+                valign: "bottom",
+                fontStyle: "bold",
+                minCellHeight: 30,
+              },
+            }
+          : {
+              content: `for ${shop.name}\n\n\n\nAuthorised Signatory`,
+              styles: { halign: "right", valign: "bottom", fontStyle: "bold" },
+            },
       ],
     ],
     columnStyles: {
       0: { cellWidth: contentWidth * 0.6 },
       1: { cellWidth: contentWidth * 0.4 },
+    },
+    didDrawCell: (data) => {
+      if (
+        sigImg &&
+        data.section === "body" &&
+        data.row.index === 1 &&
+        data.column.index === 1
+      ) {
+        const rightX = data.cell.x + data.cell.width - 2.5;
+        doc.setFont(fontFamily, "bold");
+        doc.setFontSize(8);
+        doc.text(`for ${shop.name}`, rightX, data.cell.y + 4.5, { align: "right" });
+
+        const maxW = Math.min(38, data.cell.width - 6);
+        const maxH = Math.max(12, data.cell.height - 14);
+        const { w, h } = fitInsideBox(sigImg.width, sigImg.height, maxW, maxH);
+        const imgX = rightX - w;
+        const imgY = data.cell.y + 6.5 + (maxH - h) / 2;
+        doc.addImage(sigImg.dataUrl, sigImg.format, imgX, imgY, w, h);
+
+        doc.text("Authorised Signatory", rightX, data.cell.y + data.cell.height - 2.5, {
+          align: "right",
+        });
+      }
     },
   });
 

@@ -20,6 +20,7 @@ import {
   ArrowLeft,
   Landmark,
   Banknote,
+  Receipt,
 } from "lucide-react";
 import { useAuth, UserRole } from "@/store/auth";
 import { cn, Badge } from "@/components/ui";
@@ -42,6 +43,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/payment-in", label: "Payment In", icon: ArrowDownLeft, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"] },
   { to: "/payment-out", label: "Payment Out", icon: ArrowUpRight, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "ACCOUNTANT"] },
   { to: "/advance", label: "Advance", icon: Banknote, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"] },
+  { to: "/expenses", label: "Expenses", icon: Receipt, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"] },
   { to: "/accounts", label: "Cash Book & Day End", icon: Wallet, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"] },
   { to: "/deposits", label: "Deposit List", icon: Landmark, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "ACCOUNTANT"] },
   { to: "/reports", label: "Reports & GST", icon: BarChart3, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "ACCOUNTANT", "AUDITOR"] },
