@@ -40,6 +40,8 @@ export function CreateInvoicePage() {
   const [heldBills, setHeldBills] = useState<any[]>([]);
   const [transport, setTransport] = useState<TransportDetailsData>({ ...EMPTY_TRANSPORT_DETAILS });
   const [showTransport, setShowTransport] = useState(false);
+  const [adjustAdvanceEnabled, setAdjustAdvanceEnabled] = useState(false);
+  const [adjustAdvanceInput, setAdjustAdvanceInput] = useState("");
 
   const [invoiceType, setInvoiceType] = useState<"" | "REGULAR" | "BILL_OF_SUPPLY">("");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
@@ -183,9 +185,15 @@ export function CreateInvoicePage() {
   const isInterState =
     Boolean(customerStateCode) && customerStateCode !== (shop?.stateCode || "27");
   const selectedCust = customers.find((c) => c.id === selectedCustomerId);
+  const availableAdvance =
+    selectedCust && Number(selectedCust.currentBalance || 0) < 0
+      ? Math.round(Math.abs(Number(selectedCust.currentBalance)) * 100) / 100
+      : 0;
 
   const handleCustomerChange = (id: string) => {
     setSelectedCustomerId(id);
+    setAdjustAdvanceEnabled(false);
+    setAdjustAdvanceInput("");
     const cust = customers.find((c) => c.id === id);
     if (cust) {
       setCustomerName(cust.name);
@@ -252,6 +260,14 @@ export function CreateInvoicePage() {
     setSubmitting(true);
     try {
       const paid = isHeld ? 0 : isEditing ? Math.max(0, Number(editInvoice.paidAmount || 0)) : 0;
+      const effectiveAdvance =
+        !isHeld && !isEditing && adjustAdvanceEnabled
+          ? Math.min(
+              Math.max(0, Number(adjustAdvanceInput) || 0),
+              availableAdvance,
+              summary.grandTotal
+            )
+          : 0;
 
       const resolvedCustomerName = (customerName || selectedCust?.name || "").trim();
       if (!resolvedCustomerName) {
@@ -287,6 +303,7 @@ export function CreateInvoicePage() {
           termsTitle: termsTitle || null,
           termsDetail: termsDetail || null,
           paidAmount: paid,
+          adjustAdvanceAmount: effectiveAdvance,
           paymentMode: "CASH",
           transportDelivery: transport.transportDelivery || null,
           transportName: transport.transportName.trim() || null,
@@ -327,6 +344,8 @@ export function CreateInvoicePage() {
       setPoNumber("");
       setPoDate("");
       setCustomFields([]);
+      setAdjustAdvanceEnabled(false);
+      setAdjustAdvanceInput("");
       await loadData();
       if (!isHeld) {
         setPrintedInvoice(res.invoice);
@@ -628,6 +647,90 @@ export function CreateInvoicePage() {
             <span>Grand Total</span>
             <span>{formatINR(summary.grandTotal)}</span>
           </div>
+
+          {!isEditing && selectedCust && (
+            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={adjustAdvanceEnabled}
+                    disabled={availableAdvance <= 0}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAdjustAdvanceEnabled(checked);
+                      if (checked) {
+                        const maxAdj = Math.min(availableAdvance, summary.grandTotal);
+                        setAdjustAdvanceInput(maxAdj > 0 ? String(maxAdj) : "");
+                      } else {
+                        setAdjustAdvanceInput("");
+                      }
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  Adjust Advance
+                </label>
+                <span
+                  className={
+                    availableAdvance > 0
+                      ? "rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
+                      : "text-[11px] text-slate-400"
+                  }
+                >
+                  {availableAdvance > 0
+                    ? `Available: ${formatINR(availableAdvance)}`
+                    : "No advance available"}
+                </span>
+              </div>
+
+              {adjustAdvanceEnabled && availableAdvance > 0 && (
+                <div className="space-y-1.5 pt-1 border-t border-indigo-200/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">Advance to Adjust (₹)</span>
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={Math.min(availableAdvance, summary.grandTotal)}
+                        step="0.01"
+                        className="w-28 h-8"
+                        value={adjustAdvanceInput}
+                        onChange={(e) => setAdjustAdvanceInput(e.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setAdjustAdvanceInput(
+                            String(Math.min(availableAdvance, summary.grandTotal))
+                          )
+                        }
+                      >
+                        Max
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="flex justify-between font-semibold text-indigo-800">
+                    <span>Net Balance After Advance</span>
+                    <span>
+                      {formatINR(
+                        Math.max(
+                          0,
+                          summary.grandTotal -
+                            Math.min(
+                              Math.max(0, Number(adjustAdvanceInput) || 0),
+                              availableAdvance,
+                              summary.grandTotal
+                            )
+                        )
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {error && (
             <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">

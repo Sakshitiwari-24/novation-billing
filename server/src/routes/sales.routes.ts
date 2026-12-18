@@ -57,6 +57,7 @@ const createInvoiceSchema = z.object({
   isTaxInclusive: z.boolean().default(false),
   idempotencyKey: z.string().optional().nullable(),
   paidAmount: z.number().min(0).default(0),
+  adjustAdvanceAmount: z.number().min(0).default(0),
   paymentMode: z.enum(["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"]).default("CASH"),
   paymentRef: z.string().optional().nullable(),
   additionalChargeName: z.string().optional().nullable(),
@@ -232,14 +233,17 @@ router.post(
       }
     }
 
+    let selectedCustomer: { id: string; currentBalance: number } | null = null;
     if (body.customerId) {
       const cust = await prisma.customer.findFirst({
         where: { id: body.customerId, organizationId: orgId },
+        select: { id: true, currentBalance: true },
       });
       if (!cust) {
         res.status(403).json({ error: "Customer does not belong to your organization" });
         return;
       }
+      selectedCustomer = cust;
     }
 
     const itemIds = [...new Set(body.items.map((l) => l.itemId))];
@@ -317,12 +321,35 @@ router.post(
         body.invoiceType === "CASH" ||
         body.invoiceType === "CREDIT");
 
-    const paidAmount = body.isHeld
+    const availableAdvance =
+      selectedCustomer && selectedCustomer.currentBalance < 0
+        ? round2(Math.abs(selectedCustomer.currentBalance))
+        : 0;
+
+    if (
+      !body.isHeld &&
+      affectsStock &&
+      body.adjustAdvanceAmount > 0 &&
+      body.adjustAdvanceAmount > availableAdvance + 0.01
+    ) {
+      res.status(400).json({
+        error: `Requested advance adjustment (₹${body.adjustAdvanceAmount}) exceeds available customer advance (₹${availableAdvance})`,
+      });
+      return;
+    }
+
+    const advanceAdjusted =
+      !body.isHeld && affectsStock && body.adjustAdvanceAmount > 0
+        ? round2(Math.min(body.adjustAdvanceAmount, availableAdvance, totalAmount))
+        : 0;
+
+    const cashPaidAmount = body.isHeld
       ? 0
       : body.invoiceType === "CASH"
-        ? Math.min(body.paidAmount || totalAmount, totalAmount)
-        : Math.min(body.paidAmount ?? totalAmount, totalAmount);
+        ? Math.min(body.paidAmount || totalAmount, Math.max(0, totalAmount - advanceAdjusted))
+        : Math.min(body.paidAmount ?? 0, Math.max(0, totalAmount - advanceAdjusted));
 
+    const paidAmount = round2(Math.min(totalAmount, cashPaidAmount + advanceAdjusted));
     const balanceAmount = round2(totalAmount - paidAmount);
     const status = body.isHeld
       ? "HELD"
@@ -397,7 +424,12 @@ router.post(
           poNumber: body.poNumber || null,
           poDate: body.poDate ? new Date(body.poDate) : null,
           customFields: body.customFields?.length ? JSON.stringify(body.customFields) : null,
-          notes: body.notes || null,
+          notes:
+            advanceAdjusted > 0
+              ? [body.notes, `Advance Adjusted: ₹${advanceAdjusted.toFixed(2)}`]
+                  .filter(Boolean)
+                  .join(" | ")
+              : body.notes || null,
           transportDelivery: body.transportDelivery || null,
           transportName: body.transportName || null,
           transportPerson: body.transportPerson || null,
@@ -444,14 +476,15 @@ router.post(
           });
         }
 
-        if (body.customerId && balanceAmount > 0) {
+        const customerBalInc = round2(balanceAmount + advanceAdjusted);
+        if (body.customerId && customerBalInc > 0) {
           await tx.customer.update({
             where: { id: body.customerId },
-            data: { currentBalance: { increment: balanceAmount } },
+            data: { currentBalance: { increment: customerBalInc } },
           });
         }
 
-        if (paidAmount > 0) {
+        if (cashPaidAmount > 0) {
           const receiptNumber = await nextDocumentNumber(tx, shop.receiptPrefix, orgId);
           await tx.payment.create({
             data: {
@@ -462,7 +495,7 @@ router.post(
               invoiceId: created.id,
               direction: "IN",
               mode: body.paymentMode,
-              amount: paidAmount,
+              amount: cashPaidAmount,
               referenceNo: body.paymentRef || null,
               notes: `Payment for ${created.invoiceNumber}`,
               createdById: req.user!.id,
@@ -634,14 +667,17 @@ router.put(
       return;
     }
 
+    let selectedCustomer: { id: string; currentBalance: number } | null = null;
     if (body.customerId) {
       const cust = await prisma.customer.findFirst({
         where: { id: body.customerId, organizationId: orgId },
+        select: { id: true, currentBalance: true },
       });
       if (!cust) {
         res.status(403).json({ error: "Customer does not belong to your organization" });
         return;
       }
+      selectedCustomer = cust;
     }
 
     const itemIds = [...new Set(body.items.map((l) => l.itemId))];
