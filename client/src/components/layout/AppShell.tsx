@@ -16,6 +16,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Wrench,
+  ShieldCheck,
 } from "lucide-react";
 import { useAuth, UserRole } from "@/store/auth";
 import { cn, Badge } from "@/components/ui";
@@ -40,6 +41,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/accounts", label: "Cash Book & Day End", icon: Wallet, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"] },
   { to: "/reports", label: "Reports & GST", icon: BarChart3, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "ACCOUNTANT", "AUDITOR"] },
   { to: "/settings", label: "Organization Settings", icon: Settings, group: "Administration", roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT", "AUDITOR"] },
+  { to: "/admin", label: "Admin Panel", icon: ShieldCheck, group: "Platform", roles: ["SUPER_ADMIN"] },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {

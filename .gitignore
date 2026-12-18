@@ -10,5 +10,6 @@ server/prisma/dev.db-shm
 server/prisma/dev.db-wal
 server/prisma/dev.db.bak
 *.log
+*.zip
 
 .vercel

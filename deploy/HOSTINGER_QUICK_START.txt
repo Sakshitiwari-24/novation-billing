@@ -1,0 +1,41 @@
+NovationBilling — Hostinger Ready-to-Deploy Quick Start
+=======================================================
+
+This package contains the pre-built frontend (`client/dist`) and compiled backend (`server/dist`).
+
+1. Upload & Extract
+   - Upload `novation-billing-hostinger-deploy.zip` to your Hostinger VPS (e.g., `/var/www/novation-billing`) or Hostinger Node.js Web App root and unzip it.
+
+2. Install Production Backend Dependencies
+   - Run:
+     npm install --omit=dev --prefix server
+
+3. Configure Environment Variables
+   - Copy `deploy/.env.production.example` to `server/.env` and fill in:
+     - `DATABASE_URL` (PostgreSQL recommended, or `file:./dev.db` for SQLite)
+     - `JWT_ACCESS_SECRET` (strong random 64-char secret)
+     - `JWT_REFRESH_SECRET` (different strong random 64-char secret)
+     - `CORS_ORIGIN` (e.g. `https://yourdomain.com`)
+     - `PORT=4000`
+     - `NODE_ENV=production`
+
+4. Initialize Database & Seed Super Admin
+   - If using PostgreSQL, set `provider = "postgresql"` in `server/prisma/schema.prisma`.
+   - Run:
+     npx --prefix server prisma generate
+     npx --prefix server prisma db push
+     npx --prefix server tsx server/prisma/seed.ts
+   - Default Super Admin login (change password immediately after login):
+     Email: superadmin@novationbilling.in
+     Password: Password@123
+
+5. Start the Application
+   - Express automatically serves `client/dist` alongside `/api/*`.
+   - With PM2 (recommended on Hostinger VPS):
+     pm2 start deploy/ecosystem.config.cjs --env production
+     pm2 save
+   - Or directly with Node.js:
+     node server/dist/index.js
+
+6. Nginx & SSL (Optional if using Hostinger VPS reverse proxy)
+   - See `deploy/nginx.conf` and `deploy/HOSTINGER_DEPLOYMENT_GUIDE.md`.

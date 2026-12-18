@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -13,11 +15,12 @@ import salesRoutes from "./routes/sales.routes";
 import purchaseRoutes from "./routes/purchase.routes";
 import accountsRoutes from "./routes/accounts.routes";
 import reportsRoutes from "./routes/reports.routes";
+import platformAdminRoutes from "./routes/platformAdmin.routes";
 
 export const app = express();
 
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({ contentSecurityPolicy: false }));
 app.use(correlationIdMiddleware);
 const allowedOrigins = env.corsOrigin
   .split(",")
@@ -70,6 +73,22 @@ app.use("/api/sales", salesRoutes);
 app.use("/api/purchases", purchaseRoutes);
 app.use("/api/accounts", accountsRoutes);
 app.use("/api/reports", reportsRoutes);
+app.use("/api/platform-admin", platformAdminRoutes);
+
+if (process.env.VERCEL !== "1") {
+  const clientDistDir = path.resolve(__dirname, "../../client/dist");
+  const indexHtml = path.join(clientDistDir, "index.html");
+  if (fs.existsSync(indexHtml)) {
+    app.use(express.static(clientDistDir));
+    app.get("*", (req, res, next) => {
+      if (req.path.startsWith("/api")) {
+        next();
+        return;
+      }
+      res.sendFile(indexHtml);
+    });
+  }
+}
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error("Unhandled error:", err);

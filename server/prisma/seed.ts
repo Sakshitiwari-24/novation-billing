@@ -36,6 +36,7 @@ async function main() {
   // 2. Users
   const passwordHash = await bcrypt.hash("Password@123", 10);
   const users = [
+    { name: "Super Admin", email: "superadmin@novationbilling.in", role: "SUPER_ADMIN" },
     { name: "Admin", email: "admin@novationbilling.in", role: "ADMIN" },
     { name: "Manager", email: "manager@novationbilling.in", role: "MANAGER" },
     { name: "Cashier", email: "cashier@novationbilling.in", role: "CASHIER" },
