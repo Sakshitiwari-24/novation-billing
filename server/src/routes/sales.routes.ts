@@ -321,10 +321,30 @@ router.post(
         body.invoiceType === "CASH" ||
         body.invoiceType === "CREDIT");
 
-    const availableAdvance =
+    const advancePayments =
+      body.customerId && !body.isHeld && affectsStock
+        ? await prisma.payment.findMany({
+            where: {
+              organizationId: orgId,
+              customerId: body.customerId,
+              partyType: "CUSTOMER",
+              direction: "IN",
+              invoiceId: null,
+              approvalStatus: { not: "REJECTED" },
+            },
+            orderBy: { paymentDate: "asc" },
+            select: { id: true, amount: true, adjustedAmount: true },
+          })
+        : [];
+
+    const advanceFromPayments = round2(
+      advancePayments.reduce((s, p) => s + Math.max(0, p.amount - (p.adjustedAmount || 0)), 0)
+    );
+    const negativeBalCredit =
       selectedCustomer && selectedCustomer.currentBalance < 0
         ? round2(Math.abs(selectedCustomer.currentBalance))
         : 0;
+    const availableAdvance = round2(Math.max(advanceFromPayments, negativeBalCredit));
 
     if (
       !body.isHeld &&
@@ -482,6 +502,21 @@ router.post(
             where: { id: body.customerId },
             data: { currentBalance: { increment: customerBalInc } },
           });
+        }
+
+        if (advanceAdjusted > 0 && advancePayments.length > 0) {
+          let remAdv = advanceAdjusted;
+          for (const ap of advancePayments) {
+            if (remAdv <= 0) break;
+            const avail = round2(Math.max(0, ap.amount - (ap.adjustedAmount || 0)));
+            if (avail <= 0) continue;
+            const useAmt = round2(Math.min(remAdv, avail));
+            await tx.payment.update({
+              where: { id: ap.id },
+              data: { adjustedAmount: { increment: useAmt } },
+            });
+            remAdv = round2(remAdv - useAmt);
+          }
         }
 
         if (cashPaidAmount > 0) {

@@ -38,6 +38,9 @@ export function CreateInvoicePage() {
       []
   );
   const [heldBills, setHeldBills] = useState<any[]>([]);
+  const [customerAdvances, setCustomerAdvances] = useState<any[]>(
+    () => readApiCache<{ payments: any[] }>("/accounts/payments?advanceOnly=true&partyType=CUSTOMER")?.payments || []
+  );
   const [transport, setTransport] = useState<TransportDetailsData>({ ...EMPTY_TRANSPORT_DETAILS });
   const [showTransport, setShowTransport] = useState(false);
   const [adjustAdvanceEnabled, setAdjustAdvanceEnabled] = useState(false);
@@ -78,10 +81,11 @@ export function CreateInvoicePage() {
   const [printedInvoice, setPrintedInvoice] = useState<PrintableInvoice | null>(null);
 
   const loadData = async () => {
-    const [itRes, cuRes, heldRes, nextRes] = await Promise.all([
+    const [itRes, cuRes, heldRes, advRes, nextRes] = await Promise.all([
       api<{ items: any[] }>("/inventory/items").catch(() => null),
       api<{ customers: any[] }>("/customers").catch(() => null),
       api<{ invoices: any[] }>("/sales?status=HELD").catch(() => null),
+      api<{ payments: any[] }>("/accounts/payments?advanceOnly=true&partyType=CUSTOMER").catch(() => null),
       !isEditing
         ? api<{ nextNumber: string }>(
             `/sales/next-number?invoiceType=${encodeURIComponent(invoiceType || "REGULAR")}`
@@ -91,6 +95,7 @@ export function CreateInvoicePage() {
     if (itRes?.items) setItems(itRes.items);
     if (cuRes?.customers) setCustomers(cuRes.customers);
     if (heldRes?.invoices) setHeldBills(heldRes.invoices);
+    if (advRes?.payments) setCustomerAdvances(advRes.payments);
     if (nextRes?.nextNumber && !isEditing) {
       setCustomInvoiceNumber(nextRes.nextNumber);
     }
@@ -185,10 +190,25 @@ export function CreateInvoicePage() {
   const isInterState =
     Boolean(customerStateCode) && customerStateCode !== (shop?.stateCode || "27");
   const selectedCust = customers.find((c) => c.id === selectedCustomerId);
-  const availableAdvance =
+  const advanceFromPayments = useMemo(() => {
+    if (!selectedCustomerId) return 0;
+    const total = customerAdvances
+      .filter(
+        (p) =>
+          p.customerId === selectedCustomerId &&
+          p.direction === "IN" &&
+          !p.invoiceId &&
+          p.approvalStatus !== "REJECTED"
+      )
+      .reduce((sum, p) => sum + Math.max(0, Number(p.amount || 0) - Number(p.adjustedAmount || 0)), 0);
+    return Math.round(total * 100) / 100;
+  }, [customerAdvances, selectedCustomerId]);
+
+  const negativeBalCredit =
     selectedCust && Number(selectedCust.currentBalance || 0) < 0
       ? Math.round(Math.abs(Number(selectedCust.currentBalance)) * 100) / 100
       : 0;
+  const availableAdvance = Math.max(advanceFromPayments, negativeBalCredit);
 
   const handleCustomerChange = (id: string) => {
     setSelectedCustomerId(id);
@@ -648,14 +668,14 @@ export function CreateInvoicePage() {
             <span>{formatINR(summary.grandTotal)}</span>
           </div>
 
-          {!isEditing && selectedCust && (
+          {!isEditing && (
             <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={adjustAdvanceEnabled}
-                    disabled={availableAdvance <= 0}
+                    disabled={!selectedCust || availableAdvance <= 0}
                     onChange={(e) => {
                       const checked = e.target.checked;
                       setAdjustAdvanceEnabled(checked);
@@ -674,12 +694,14 @@ export function CreateInvoicePage() {
                   className={
                     availableAdvance > 0
                       ? "rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
-                      : "text-[11px] text-slate-400"
+                      : "text-[11px] text-slate-500"
                   }
                 >
-                  {availableAdvance > 0
-                    ? `Available: ${formatINR(availableAdvance)}`
-                    : "No advance available"}
+                  {!selectedCust
+                    ? "Select customer to check advance"
+                    : availableAdvance > 0
+                      ? `Available Advance: ${formatINR(availableAdvance)}`
+                      : "Available Advance: ₹0.00"}
                 </span>
               </div>
 

@@ -439,6 +439,7 @@ model Payment {
   direction      String
   mode           String    @default("CASH")
   amount         Float
+  adjustedAmount Float     @default(0)
   chequeNumber   String?
   chequeBank     String?
   chequeDate     DateTime?
