@@ -667,4 +667,132 @@ router.post(
   }
 );
 
+router.get("/dashboard", requireAuth, async (req, res) => {
+  const orgId = req.user!.organizationId;
+  const now = new Date();
+  const months: { key: string; label: string; start: Date; end: Date }[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+    const label = d.toLocaleDateString("en-US", { month: "short", year: "numeric" }).replace(" ", ",");
+    months.push({
+      key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+      label,
+      start: d,
+      end,
+    });
+  }
+  const rangeStart = months[0].start;
+
+  const [payments, expenses, invoices, purchases, recAgg, payAgg, recentInvoices] =
+    await Promise.all([
+      prisma.payment.findMany({
+        where: { organizationId: orgId },
+        select: { direction: true, mode: true, amount: true },
+      }),
+      prisma.expense.findMany({
+        where: { organizationId: orgId },
+        select: { mode: true, amount: true, expenseDate: true },
+      }),
+      prisma.invoice.findMany({
+        where: {
+          organizationId: orgId,
+          invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+          status: { notIn: ["CANCELLED", "HELD"] },
+          invoiceDate: { gte: rangeStart },
+        },
+        select: { invoiceDate: true, totalAmount: true },
+      }),
+      prisma.purchase.findMany({
+        where: {
+          organizationId: orgId,
+          purchaseType: { in: ["BILL", "GRN"] },
+          status: { not: "CANCELLED" },
+          purchaseDate: { gte: rangeStart },
+        },
+        select: { purchaseDate: true, totalAmount: true },
+      }),
+      prisma.customer.aggregate({
+        where: { organizationId: orgId },
+        _sum: { currentBalance: true },
+      }),
+      prisma.vendor.aggregate({
+        where: { organizationId: orgId },
+        _sum: { currentBalance: true },
+      }),
+      prisma.invoice.findMany({
+        where: {
+          organizationId: orgId,
+          invoiceType: { in: ["REGULAR", "BILL_OF_SUPPLY", "CASH", "CREDIT"] },
+          status: { not: "HELD" },
+        },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          invoiceDate: true,
+          customerName: true,
+          totalAmount: true,
+          status: true,
+          createdBy: { select: { name: true } },
+        },
+        orderBy: { invoiceDate: "desc" },
+        take: 10,
+      }),
+    ]);
+
+  let cashIn = 0;
+  let cashOut = 0;
+  let bankIn = 0;
+  let bankOut = 0;
+  for (const p of payments) {
+    if (p.mode === "CASH") {
+      if (p.direction === "IN") cashIn += p.amount;
+      else cashOut += p.amount;
+    } else {
+      if (p.direction === "IN") bankIn += p.amount;
+      else bankOut += p.amount;
+    }
+  }
+  let cashExp = 0;
+  let bankExp = 0;
+  let rangeExp = 0;
+  for (const e of expenses) {
+    if (e.mode === "CASH") cashExp += e.amount;
+    else bankExp += e.amount;
+    if (new Date(e.expenseDate) >= rangeStart) rangeExp += e.amount;
+  }
+
+  const bucket = new Map<string, { month: string; purchase: number; sales: number; expense: number }>();
+  for (const m of months) {
+    bucket.set(m.key, { month: m.label, purchase: 0, sales: 0, expense: 0 });
+  }
+  const toKey = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+
+  for (const inv of invoices) {
+    const b = bucket.get(toKey(new Date(inv.invoiceDate)));
+    if (b) b.sales = round2(b.sales + inv.totalAmount);
+  }
+  for (const pur of purchases) {
+    const b = bucket.get(toKey(new Date(pur.purchaseDate)));
+    if (b) b.purchase = round2(b.purchase + pur.totalAmount);
+  }
+  for (const ex of expenses) {
+    const b = bucket.get(toKey(new Date(ex.expenseDate)));
+    if (b) b.expense = round2(b.expense + ex.amount);
+  }
+
+  res.json({
+    summary: {
+      cashBalance: round2(cashIn - cashOut - cashExp),
+      bankBalance: round2(bankIn - bankOut - bankExp),
+      totalReceivables: round2(recAgg._sum.currentBalance || 0),
+      totalPayables: round2(payAgg._sum.currentBalance || 0),
+      totalExpenses: round2(rangeExp),
+    },
+    monthlySeries: Array.from(bucket.values()),
+    recentInvoices,
+  });
+});
+
 export default router;
