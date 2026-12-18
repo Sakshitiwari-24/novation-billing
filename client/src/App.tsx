@@ -1,7 +1,8 @@
-import React, { Suspense, lazy } from "react";
+import React, { Suspense, lazy, useEffect, useRef } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/store/auth";
 import { AppShell } from "@/components/layout/AppShell";
+import { api, readApiCache } from "@/lib/api";
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -81,6 +82,39 @@ function PageLoader() {
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
+  const warmedRef = useRef(false);
+
+  useEffect(() => {
+    if (!user || warmedRef.current) return;
+    warmedRef.current = true;
+    const timer = window.setTimeout(() => {
+      // Warm up lazy route chunks + core module APIs in background
+      import("@/pages/ReportsPage");
+      import("@/pages/InvoicesPage");
+      import("@/pages/InventoryPage");
+      import("@/pages/CustomerVendorsPage");
+      import("@/pages/PurchasesPage");
+      import("@/pages/PaymentInOutPage");
+
+      const endpoints = [
+        "/reports/gst",
+        "/reports/sales",
+        "/reports/items",
+        "/invoices?search=",
+        "/inventory/items",
+        "/customers?search=",
+        "/vendors?search=",
+        "/purchases",
+      ];
+      for (const ep of endpoints) {
+        if (!readApiCache(ep)) {
+          api(ep).catch(() => {});
+        }
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [user]);
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">

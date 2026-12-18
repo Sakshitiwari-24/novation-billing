@@ -248,6 +248,17 @@ export function ReportsPage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
+  // Prefetch all 5 report endpoints on Reports directory mount for instant tile opening
+  useEffect(() => {
+    const endpoints = ["gst", "sales", "items", "purchases", "profit-loss"];
+    endpoints.forEach((ep) => {
+      const path = `/reports/${ep}`;
+      if (!readApiCache(path)) {
+        api(path).catch(() => {});
+      }
+    });
+  }, []);
+
   const handlePresetChange = (preset: DatePresetKey) => {
     setDatePreset(preset);
     if (preset === "CUSTOM") return;
@@ -580,7 +591,12 @@ export function ReportsPage() {
                             key={tile.id}
                             type="button"
                             onClick={() => {
-                              setData(null);
+                              const params = new URLSearchParams();
+                              if (from) params.set("from", from);
+                              if (to) params.set("to", to);
+                              const qs = params.toString() ? `?${params.toString()}` : "";
+                              const cached = readApiCache(`/reports/${tile.endpoint}${qs}`);
+                              setData(cached || null);
                               setActiveReport(tile);
                             }}
                             className={`group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${theme.tileHover}`}
