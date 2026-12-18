@@ -14,7 +14,7 @@ import {
 import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDateTime, formatINR } from "@/lib/format";
-import { Button, Input, Card, Badge, Dialog, DataTable } from "@/components/ui";
+import { Button, Input, PasswordInput, Card, Badge, Dialog, DataTable } from "@/components/ui";
 
 export function AdminPanelPage() {
   const { user } = useAuth();
@@ -406,8 +406,8 @@ export function AdminPanelPage() {
         title={`Reset Password — ${resetTarget?.email || ""}`}
       >
         <form onSubmit={handleResetPassword} className="space-y-3">
-          <Input
-            type="password"
+          <PasswordInput
+            showStrength
             placeholder="New strong password (min 8 chars, A-Z, a-z, 0-9/symbol)"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}

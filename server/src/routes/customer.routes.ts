@@ -46,8 +46,13 @@ router.get("/", requireAuth, async (req, res) => {
         ? {
             OR: [
               { name: { contains: search } },
+              { contactPerson: { contains: search } },
               { phone: { contains: search } },
+              { email: { contains: search } },
               { gstin: { contains: search } },
+              { pan: { contains: search } },
+              { city: { contains: search } },
+              { state: { contains: search } },
             ],
           }
         : {}),

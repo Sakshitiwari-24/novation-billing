@@ -37,11 +37,27 @@ const createPurchaseSchema = z.object({
 });
 
 router.get("/", requireAuth, async (req, res) => {
-  const { purchaseType, vendorId, status } = req.query;
+  const { purchaseType, vendorId, status, search, from, to } = req.query;
   const where: Record<string, unknown> = { organizationId: req.user!.organizationId };
   if (purchaseType) where.purchaseType = String(purchaseType);
   if (vendorId) where.vendorId = String(vendorId);
   if (status) where.status = String(status);
+  if (search) {
+    const q = String(search).trim();
+    where.OR = [
+      { purchaseNumber: { contains: q } },
+      { vendorBillNo: { contains: q } },
+      { vendor: { name: { contains: q } } },
+      { vendor: { phone: { contains: q } } },
+      { vendor: { gstin: { contains: q } } },
+    ];
+  }
+  if (from || to) {
+    where.purchaseDate = {
+      ...(from ? { gte: new Date(String(from)) } : {}),
+      ...(to ? { lte: new Date(String(to) + "T23:59:59.999Z") } : {}),
+    };
+  }
 
   const purchases = await prisma.purchase.findMany({
     where,

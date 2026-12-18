@@ -10,7 +10,7 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import { ChevronLeft, ChevronRight, ArrowUpDown, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ArrowUpDown, X, Eye, EyeOff } from "lucide-react";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -73,6 +73,93 @@ export const Input = React.forwardRef<
   />
 ));
 Input.displayName = "Input";
+
+export interface PasswordInputProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "type"> {
+  showStrength?: boolean;
+}
+
+function getPasswordStrength(pw: string): { label: string; score: number; color: string } {
+  let score = 0;
+  if (pw.length >= 8) score++;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score++;
+  if (/[0-9]/.test(pw)) score++;
+  if (/[^A-Za-z0-9]/.test(pw)) score++;
+  if (score <= 1) return { label: "Weak", score, color: "bg-rose-500" };
+  if (score === 2) return { label: "Fair", score, color: "bg-amber-500" };
+  if (score === 3) return { label: "Good", score, color: "bg-indigo-500" };
+  return { label: "Strong", score, color: "bg-emerald-500" };
+}
+
+export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
+  ({ className, showStrength = false, value, onKeyUp, onKeyDown, ...props }, ref) => {
+    const [visible, setVisible] = useState(false);
+    const [capsLock, setCapsLock] = useState(false);
+
+    const handleKeyState = (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (typeof e.getModifierState === "function") {
+        setCapsLock(e.getModifierState("CapsLock"));
+      }
+    };
+
+    const strVal = typeof value === "string" ? value : "";
+    const strength = showStrength && strVal ? getPasswordStrength(strVal) : null;
+
+    return (
+      <div className="space-y-1">
+        <div className="relative flex items-center">
+          <input
+            ref={ref}
+            type={visible ? "text" : "password"}
+            value={value}
+            onKeyDown={(e) => {
+              handleKeyState(e);
+              onKeyDown?.(e);
+            }}
+            onKeyUp={(e) => {
+              handleKeyState(e);
+              onKeyUp?.(e);
+            }}
+            className={cn(
+              "h-9 w-full rounded-xl border border-slate-200 bg-white pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-400 shadow-2xs transition-colors focus:border-indigo-500 focus:outline-none focus:ring-3 focus:ring-indigo-500/15 disabled:bg-slate-100",
+              className
+            )}
+            {...props}
+          />
+          <button
+            type="button"
+            onClick={() => setVisible((v) => !v)}
+            aria-label={visible ? "Hide password" : "Show password"}
+            title={visible ? "Hide password" : "Show password"}
+            className="absolute right-2.5 flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer"
+          >
+            {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+        </div>
+        {capsLock && (
+          <p className="text-[11px] font-medium text-amber-600">Caps Lock is ON</p>
+        )}
+        {strength && (
+          <div className="flex items-center gap-2">
+            <div className="grid flex-1 grid-cols-4 gap-1">
+              {[1, 2, 3, 4].map((lvl) => (
+                <div
+                  key={lvl}
+                  className={cn(
+                    "h-1 rounded-full transition-colors",
+                    strength.score >= lvl ? strength.color : "bg-slate-200"
+                  )}
+                />
+              ))}
+            </div>
+            <span className="text-[10px] font-semibold text-slate-500">{strength.label}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+PasswordInput.displayName = "PasswordInput";
 
 export const Select = React.forwardRef<
   HTMLSelectElement,

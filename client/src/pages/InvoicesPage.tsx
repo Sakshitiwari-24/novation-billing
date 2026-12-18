@@ -18,6 +18,7 @@ import {
 import { api, readApiCache } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
+import { getDatePresetRange, type DatePresetKey } from "@/lib/datePresets";
 import { exportSalesInvoiceReportExcel } from "@/lib/invoiceReportExcel";
 import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
 import { InvoicePrintModal, type PrintableInvoice } from "@/components/print/InvoicePrintModal";
@@ -36,6 +37,10 @@ export function InvoicesPage() {
   const [invoices, setInvoices] = useState<any[]>(() => readApiCache<{ invoices: any[] }>("/sales?")?.invoices || []);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [datePreset, setDatePreset] = useState<DatePresetKey>("ALL");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [printInv, setPrintInv] = useState<PrintableInvoice | null>(null);
   const [returnInv, setReturnInv] = useState<any | null>(null);
   const [returnReason, setReturnReason] = useState("Customer Return");
@@ -136,15 +141,31 @@ export function InvoicesPage() {
 
   const load = async () => {
     const params = new URLSearchParams();
-    if (search) params.set("search", search);
+    if (search.trim()) params.set("search", search.trim());
     if (typeFilter) params.set("invoiceType", typeFilter);
+    if (statusFilter) params.set("status", statusFilter);
+    if (fromDate) params.set("from", fromDate);
+    if (toDate) params.set("to", toDate);
     const res = await api<{ invoices: any[] }>(`/sales?${params.toString()}`);
     setInvoices(res.invoices);
   };
 
   useEffect(() => {
-    load();
-  }, [typeFilter]);
+    const t = setTimeout(() => {
+      load();
+    }, 220);
+    return () => clearTimeout(t);
+  }, [typeFilter, statusFilter, fromDate, toDate, search]);
+
+  const hasActiveFilters = Boolean(search || typeFilter || statusFilter || fromDate || toDate);
+  const clearAllFilters = () => {
+    setSearch("");
+    setTypeFilter("");
+    setStatusFilter("");
+    setDatePreset("ALL");
+    setFromDate("");
+    setToDate("");
+  };
 
   const outstandingInvoices = useMemo(
     () =>
@@ -469,34 +490,78 @@ export function InvoicesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-60">
+          <div className="relative w-56">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <Input
-              placeholder="Search invoice # or customer..."
+              placeholder="Search #, customer, phone, item..."
               className="pl-9"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && load()}
             />
           </div>
-          {tab === "ALL" && (
-            <Select
-              className="w-40"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-            >
-              <option value="">All Types</option>
-              <option value="REGULAR">Regular</option>
-              <option value="BILL_OF_SUPPLY">Bill of Supply</option>
-              <option value="CASH">Cash Invoices</option>
-              <option value="CREDIT">Credit Invoices</option>
-              <option value="CHALLAN">Delivery Challans</option>
-              <option value="CREDIT_NOTE">Credit Notes</option>
-            </Select>
+          <Select
+            className="w-36"
+            value={datePreset}
+            onChange={(e) => {
+              const p = e.target.value as DatePresetKey;
+              setDatePreset(p);
+              if (p !== "CUSTOM") {
+                const range = getDatePresetRange(p);
+                setFromDate(range.from);
+                setToDate(range.to);
+              }
+            }}
+          >
+            <option value="ALL">All Dates</option>
+            <option value="TODAY">Today</option>
+            <option value="YESTERDAY">Yesterday</option>
+            <option value="THIS_WEEK">This Week</option>
+            <option value="LAST_WEEK">Last Week</option>
+            <option value="THIS_MONTH">This Month</option>
+            <option value="LAST_MONTH">Last Month</option>
+            <option value="THIS_QUARTER">This Quarter</option>
+            <option value="THIS_FY">This FY</option>
+            <option value="CUSTOM">Custom Range</option>
+          </Select>
+          {datePreset === "CUSTOM" && (
+            <>
+              <Input type="date" className="w-36" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+              <Input type="date" className="w-36" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+            </>
           )}
-          <Button variant="outline" onClick={load}>
-            Filter
-          </Button>
+          {tab === "ALL" && (
+            <>
+              <Select
+                className="w-36"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+              >
+                <option value="">All Types</option>
+                <option value="REGULAR">Regular</option>
+                <option value="BILL_OF_SUPPLY">Bill of Supply</option>
+                <option value="CASH">Cash Invoices</option>
+                <option value="CREDIT">Credit Invoices</option>
+                <option value="CHALLAN">Delivery Challans</option>
+                <option value="CREDIT_NOTE">Credit Notes</option>
+              </Select>
+              <Select
+                className="w-32"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="">All Status</option>
+                <option value="PAID">Paid</option>
+                <option value="PARTIAL">Partial</option>
+                <option value="UNPAID">Unpaid</option>
+                <option value="CANCELLED">Cancelled</option>
+              </Select>
+            </>
+          )}
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={clearAllFilters}>
+              Clear
+            </Button>
+          )}
           <Button variant="outline" onClick={openExportModal}>
             <FileDown className="h-3.5 w-3.5 text-emerald-600" /> Export
           </Button>

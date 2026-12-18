@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDateTime, INDIAN_STATES } from "@/lib/format";
 import { compressImageFile } from "@/lib/imageUpload";
-import { Button, Input, Select, Card, Badge, Dialog, DataTable } from "@/components/ui";
+import { Button, Input, PasswordInput, Select, Card, Badge, Dialog, DataTable } from "@/components/ui";
 
 function ImageUploadBox({
   label,
@@ -473,9 +473,9 @@ export function SettingsPage() {
                 onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
                 required
               />
-              <Input
-                type="password"
-                placeholder="Password (min 6 chars) *"
+              <PasswordInput
+                showStrength
+                placeholder="Password (min 8 chars, A-Z, a-z, 0-9/symbol) *"
                 value={newUser.password}
                 onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
                 required
@@ -525,16 +525,15 @@ export function SettingsPage() {
       {tab === "PASSWORD" && (
         <Card className="p-5 max-w-md">
           <form onSubmit={changePassword} className="space-y-3 text-xs">
-            <Input
-              type="password"
+            <PasswordInput
               placeholder="Current Password"
               value={pwForm.currentPassword}
               onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
               required
             />
-            <Input
-              type="password"
-              placeholder="New Password (min 6 chars)"
+            <PasswordInput
+              showStrength
+              placeholder="New Password (min 8 chars, A-Z, a-z, 0-9/symbol)"
               value={pwForm.newPassword}
               onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
               required

@@ -4,7 +4,7 @@ import { Wrench, Lock, Mail, Building2 } from "lucide-react";
 import { useAuth } from "@/store/auth";
 import { api } from "@/lib/api";
 import { INDIAN_STATES } from "@/lib/format";
-import { Button, Input, Select, Card, Dialog } from "@/components/ui";
+import { Button, Input, PasswordInput, Select, Card, Dialog } from "@/components/ui";
 
 export function LoginPage() {
   const { login, registerFirm } = useAuth();
@@ -171,10 +171,10 @@ export function LoginPage() {
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Password</label>
               <div className="relative">
-                <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <Input
-                  type="password"
+                <Lock className="pointer-events-none absolute left-3 top-2.5 z-10 h-4 w-4 text-slate-400" />
+                <PasswordInput
                   className="pl-9"
+                  placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -318,8 +318,8 @@ export function LoginPage() {
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-700">Password *</label>
-                <Input
-                  type="password"
+                <PasswordInput
+                  showStrength
                   placeholder="Min 8 chars, A-Z, a-z, 0-9/symbol"
                   value={reg.password}
                   onChange={(e) => setReg({ ...reg, password: e.target.value })}
@@ -369,8 +369,8 @@ export function LoginPage() {
           {resetToken && (
             <div className="space-y-2 border-t border-slate-200 pt-3">
               <label className="block text-xs font-medium text-slate-600">New Password *</label>
-              <Input
-                type="password"
+              <PasswordInput
+                showStrength
                 placeholder="Min 8 chars, A-Z, a-z, 0-9/symbol"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}

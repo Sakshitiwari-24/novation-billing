@@ -70,6 +70,8 @@ router.get("/items", requireAuth, async (req, res) => {
               { sku: { contains: search } },
               { barcode: { contains: search } },
               { hsnCode: { contains: search } },
+              { category: { name: { contains: search } } },
+              { brand: { name: { contains: search } } },
             ],
           }
         : {}),

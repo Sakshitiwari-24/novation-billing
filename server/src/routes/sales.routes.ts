@@ -110,6 +110,8 @@ router.get("/", requireAuth, async (req, res) => {
       { invoiceNumber: { contains: String(search) } },
       { customerName: { contains: String(search) } },
       { customerPhone: { contains: String(search) } },
+      { customerGstin: { contains: String(search) } },
+      { items: { some: { itemName: { contains: String(search) } } } },
     ];
   }
   if (from || to) {

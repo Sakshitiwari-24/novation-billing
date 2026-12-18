@@ -83,6 +83,27 @@ export function CreateInvoicePage() {
     loadData();
   }, []);
 
+  const hasUnsavedWork = Boolean(rows.some((r) => r.itemId));
+  useEffect(() => {
+    if (!hasUnsavedWork) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [hasUnsavedWork]);
+
+  const belowCostItems = useMemo(() => {
+    return rows
+      .filter((r) => r.itemId && r.rate > 0)
+      .filter((r) => {
+        const prod = items.find((it) => it.id === r.itemId);
+        return prod && Number(prod.purchasePrice) > 0 && r.rate < Number(prod.purchasePrice);
+      })
+      .map((r) => r.itemName);
+  }, [rows, items]);
+
   // Pre-fill when duplicating or editing an invoice
   useEffect(() => {
     if (!sourceInvoice) return;
@@ -552,6 +573,13 @@ export function CreateInvoicePage() {
           {error && (
             <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
               {error}
+            </div>
+          )}
+
+          {belowCostItems.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              Warning: Selling rate is below purchase cost for:{" "}
+              <strong>{belowCostItems.join(", ")}</strong>
             </div>
           )}
 
