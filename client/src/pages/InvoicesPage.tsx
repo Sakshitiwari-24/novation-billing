@@ -14,6 +14,7 @@ import {
   Edit2,
   MoreVertical,
   ArrowDownLeft,
+  FileCode2,
 } from "lucide-react";
 import { api, readApiCache } from "@/lib/api";
 import { useAuth } from "@/store/auth";
@@ -23,6 +24,12 @@ import { exportSalesInvoiceReportExcel } from "@/lib/invoiceReportExcel";
 import { buildTallyInvoicePdf } from "@/lib/tallyInvoicePdf";
 import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
 import { InvoicePrintModal, type PrintableInvoice } from "@/components/print/InvoicePrintModal";
+import {
+  EMPTY_TRANSPORT_DETAILS,
+  extractTransportDetails,
+  TransportDetailsData,
+  TransportDetailsSection,
+} from "@/components/TransportDetailsSection";
 import type { ColumnDef } from "@tanstack/react-table";
 
 function buildWhatsAppUrl(phone: string | null | undefined, message: string) {
@@ -59,6 +66,117 @@ export function InvoicesPage() {
   const [exportStatus, setExportStatus] = useState("");
   const [includeHeld, setIncludeHeld] = useState(false);
   const [exportingReport, setExportingReport] = useState(false);
+
+  const [ewbModal, setEwbModal] = useState<{
+    inv: any;
+    mode: "EWB" | "EINV_WITH_EWB" | "EINV_NO_EWB";
+  } | null>(null);
+  const [ewbTransport, setEwbTransport] = useState<TransportDetailsData>({
+    ...EMPTY_TRANSPORT_DETAILS,
+  });
+  const [ewbMeta, setEwbMeta] = useState({
+    ewayBillNumber: "",
+    ewayBillDate: "",
+    irn: "",
+    ackNo: "",
+    ackDate: "",
+  });
+  const [savingEwb, setSavingEwb] = useState(false);
+  const [ewbError, setEwbError] = useState("");
+
+  const openEwbModal = (inv: any, mode: "EWB" | "EINV_WITH_EWB" | "EINV_NO_EWB") => {
+    setEwbError("");
+    const baseTransport =
+      inv.transportName || inv.vehicleNumber || inv.transportDocNo || inv.transportId
+        ? extractTransportDetails(inv)
+        : extractTransportDetails(inv.customer);
+    setEwbTransport(baseTransport);
+    setEwbMeta({
+      ewayBillNumber: inv.ewayBillNumber || "",
+      ewayBillDate: inv.ewayBillDate ? String(inv.ewayBillDate).slice(0, 10) : "",
+      irn: inv.irn || "",
+      ackNo: inv.ackNo || "",
+      ackDate: inv.ackDate ? String(inv.ackDate).slice(0, 10) : "",
+    });
+    setEwbModal({ inv, mode });
+  };
+
+  const triggerJsonDownload = (data: unknown, fileName: string) => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadEwbOrEinvJson = async (
+    inv: any,
+    type: "EWB" | "EINV",
+    withEwb = true
+  ) => {
+    try {
+      const safeNo = String(inv.invoiceNumber || "INV").replace(/[\\/:*?"<>|]+/g, "-");
+      if (type === "EWB") {
+        const json = await api<any>(`/sales/${inv.id}/ewb-json`);
+        triggerJsonDownload(json, `EWB_${safeNo}.json`);
+      } else {
+        const json = await api<any>(
+          `/sales/${inv.id}/einvoice-json?withEwb=${withEwb ? "true" : "false"}`
+        );
+        triggerJsonDownload(json, `EINV_${safeNo}.json`);
+      }
+    } catch (err: any) {
+      alert(err?.message || "Failed to generate JSON");
+    }
+  };
+
+  const handleSaveEwbDetails = async (downloadAfter: boolean) => {
+    if (!ewbModal) return;
+    setEwbError("");
+    setSavingEwb(true);
+    try {
+      await api(`/sales/${ewbModal.inv.id}/transport-ewb`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          transportDelivery: ewbTransport.transportDelivery || null,
+          transportName: ewbTransport.transportName.trim() || null,
+          transportPerson: ewbTransport.transportPerson.trim() || null,
+          transportPhone: ewbTransport.transportPhone.trim() || null,
+          transportId: ewbTransport.transportId.trim() || null,
+          vehicleNumber: ewbTransport.vehicleNumber.trim() || null,
+          transportDocNo: ewbTransport.transportDocNo.trim() || null,
+          transportDocDate: ewbTransport.transportDocDate || null,
+          ewayDistance: ewbTransport.ewayDistance ? Number(ewbTransport.ewayDistance) : null,
+          ewayBillNumber: ewbMeta.ewayBillNumber.trim() || null,
+          ewayBillDate: ewbMeta.ewayBillDate || null,
+          irn: ewbMeta.irn.trim() || null,
+          ackNo: ewbMeta.ackNo.trim() || null,
+          ackDate: ewbMeta.ackDate || null,
+        }),
+      });
+      await load();
+      if (downloadAfter) {
+        if (ewbModal.mode === "EWB") {
+          await handleDownloadEwbOrEinvJson(ewbModal.inv, "EWB");
+        } else {
+          await handleDownloadEwbOrEinvJson(
+            ewbModal.inv,
+            "EINV",
+            ewbModal.mode === "EINV_WITH_EWB"
+          );
+        }
+      }
+      setEwbModal(null);
+    } catch (err: any) {
+      setEwbError(err?.message || "Failed to save transport / E-Way Bill details");
+    } finally {
+      setSavingEwb(false);
+    }
+  };
 
   const openExportModal = () => {
     setExportDocType(typeFilter);
@@ -1020,10 +1138,195 @@ export function InvoicesPage() {
                     </button>
                   </>
                 )}
+
+              <div className="my-1 border-t border-slate-100" />
+              <div className="bg-emerald-50/70 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                E-way Bill
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  openEwbModal(inv, "EWB");
+                }}
+                className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-emerald-50 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Truck className="h-3.5 w-3.5 text-amber-600" /> Generate E-way Bill
+                </span>
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">₹</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  handleDownloadEwbOrEinvJson(inv, "EWB");
+                }}
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-emerald-600 hover:text-white cursor-pointer"
+              >
+                <FileCode2 className="h-3.5 w-3.5" /> Download E-way Bill JSON
+              </button>
+
+              <div className="my-1 border-t border-slate-100" />
+              <div className="bg-emerald-50/70 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                E-Invoice
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  openEwbModal(inv, "EINV_WITH_EWB");
+                }}
+                className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-emerald-50 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <FileCode2 className="h-3.5 w-3.5 text-amber-600" /> Generate E-Invoice with EWB
+                </span>
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">₹</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  openEwbModal(inv, "EINV_NO_EWB");
+                }}
+                className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-emerald-50 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <FileCode2 className="h-3.5 w-3.5 text-amber-600" /> Generate E-Invoice w/o EWB
+                </span>
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">₹</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  handleDownloadEwbOrEinvJson(inv, "EINV", true);
+                }}
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-emerald-600 hover:text-white cursor-pointer"
+              >
+                <FileCode2 className="h-3.5 w-3.5" /> Download E-Invoice JSON
+              </button>
             </div>
           </>
         );
       })()}
+
+      {/* E-Way Bill / E-Invoice & Transport Details Modal */}
+      <Dialog
+        open={Boolean(ewbModal)}
+        onClose={() => setEwbModal(null)}
+        title={
+          ewbModal?.mode === "EWB"
+            ? `E-Way Bill & Transport — ${ewbModal?.inv?.invoiceNumber}`
+            : ewbModal?.mode === "EINV_WITH_EWB"
+              ? `E-Invoice with EWB — ${ewbModal?.inv?.invoiceNumber}`
+              : `E-Invoice (w/o EWB) — ${ewbModal?.inv?.invoiceNumber}`
+        }
+        maxWidth="max-w-2xl"
+      >
+        {ewbModal && (
+          <div className="space-y-4 text-xs">
+            {ewbError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
+                {ewbError}
+              </div>
+            )}
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 flex flex-wrap justify-between gap-2">
+              <span>
+                Party: <strong>{ewbModal.inv.customerName}</strong>{" "}
+                {ewbModal.inv.customerGstin ? `(${ewbModal.inv.customerGstin})` : "(Unregistered)"}
+              </span>
+              <span>
+                Invoice Value: <strong>{formatINR(ewbModal.inv.totalAmount)}</strong>
+              </span>
+            </div>
+
+            {ewbModal.mode !== "EINV_NO_EWB" && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3">
+                <h4 className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
+                  Customer / Transport Details (Required for E-Way Bill)
+                </h4>
+                <TransportDetailsSection value={ewbTransport} onChange={setEwbTransport} />
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 border-t border-slate-100 pt-2.5">
+                  <div>
+                    <label className="mb-1 block font-medium text-slate-700">E-Way Bill No. (if generated)</label>
+                    <Input
+                      placeholder="12-digit EWB Number"
+                      value={ewbMeta.ewayBillNumber}
+                      onChange={(e) => setEwbMeta({ ...ewbMeta, ewayBillNumber: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-medium text-slate-700">E-Way Bill Date</label>
+                    <Input
+                      type="date"
+                      value={ewbMeta.ewayBillDate}
+                      onChange={(e) => setEwbMeta({ ...ewbMeta, ewayBillDate: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {ewbModal.mode !== "EWB" && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
+                <h4 className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
+                  E-Invoice IRN Details (Optional — from NIC Portal)
+                </h4>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block font-medium text-slate-700">IRN (Invoice Reference Number)</label>
+                    <Input
+                      placeholder="64-char IRN from IRP"
+                      value={ewbMeta.irn}
+                      onChange={(e) => setEwbMeta({ ...ewbMeta, irn: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-medium text-slate-700">Ack No.</label>
+                    <Input
+                      placeholder="Ack Number"
+                      value={ewbMeta.ackNo}
+                      onChange={(e) => setEwbMeta({ ...ewbMeta, ackNo: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-medium text-slate-700">Ack Date</label>
+                    <Input
+                      type="date"
+                      value={ewbMeta.ackDate}
+                      onChange={(e) => setEwbMeta({ ...ewbMeta, ackDate: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => setEwbModal(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => handleSaveEwbDetails(false)}
+                disabled={savingEwb}
+              >
+                {savingEwb ? "Saving..." : "Save Details"}
+              </Button>
+              <Button onClick={() => handleSaveEwbDetails(true)} disabled={savingEwb}>
+                <FileCode2 className="h-3.5 w-3.5" />
+                {savingEwb
+                  ? "Generating..."
+                  : ewbModal.mode === "EWB"
+                    ? "Save & Download E-Way Bill JSON"
+                    : "Save & Download E-Invoice JSON"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }

@@ -1,12 +1,18 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { UserPlus, PauseCircle, CheckCircle2, PlayCircle, Printer, Plus, Trash2 } from "lucide-react";
+import { UserPlus, PauseCircle, CheckCircle2, PlayCircle, Printer, Plus, Trash2, Truck, ChevronDown, ChevronUp } from "lucide-react";
 import { api, readApiCache } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatINR } from "@/lib/format";
 import { Button, Input, Select, Card, Dialog } from "@/components/ui";
 import { InvoicePrintModal, type PrintableInvoice } from "@/components/print/InvoicePrintModal";
 import { PartyFormModal } from "@/components/PartyFormModal";
+import {
+  EMPTY_TRANSPORT_DETAILS,
+  extractTransportDetails,
+  TransportDetailsData,
+  TransportDetailsSection,
+} from "@/components/TransportDetailsSection";
 import {
   ProductItemsTable,
   createEmptyProductRow,
@@ -32,6 +38,8 @@ export function CreateInvoicePage() {
       []
   );
   const [heldBills, setHeldBills] = useState<any[]>([]);
+  const [transport, setTransport] = useState<TransportDetailsData>({ ...EMPTY_TRANSPORT_DETAILS });
+  const [showTransport, setShowTransport] = useState(false);
 
   const [invoiceType, setInvoiceType] = useState<"" | "REGULAR" | "BILL_OF_SUPPLY">("");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
@@ -130,6 +138,10 @@ export function CreateInvoicePage() {
     setDueDate(sourceInvoice.dueDate ? String(sourceInvoice.dueDate).slice(0, 10) : "");
     setPoNumber(sourceInvoice.poNumber || "");
     setPoDate(sourceInvoice.poDate ? String(sourceInvoice.poDate).slice(0, 10) : "");
+    setTransport(extractTransportDetails(sourceInvoice));
+    if (sourceInvoice.transportName || sourceInvoice.vehicleNumber || sourceInvoice.transportDocNo) {
+      setShowTransport(true);
+    }
     setTermsTitle(sourceInvoice.termsTitle || "");
     setTermsDetail(sourceInvoice.termsDetail || "");
     if (sourceInvoice.additionalChargeAmount) {
@@ -181,8 +193,10 @@ export function CreateInvoicePage() {
       setCustomerGstin(cust.gstin || "");
       setCustomerState(cust.state || "");
       setCustomerStateCode(cust.stateCode || "");
+      setTransport(extractTransportDetails(cust));
     } else {
       setCustomerName("");
+      setTransport({ ...EMPTY_TRANSPORT_DETAILS });
       setCustomerPhone("");
       setCustomerGstin("");
       setCustomerState("");
@@ -274,6 +288,15 @@ export function CreateInvoicePage() {
           termsDetail: termsDetail || null,
           paidAmount: paid,
           paymentMode: "CASH",
+          transportDelivery: transport.transportDelivery || null,
+          transportName: transport.transportName.trim() || null,
+          transportPerson: transport.transportPerson.trim() || null,
+          transportPhone: transport.transportPhone.trim() || null,
+          transportId: transport.transportId.trim() || null,
+          vehicleNumber: transport.vehicleNumber.trim() || null,
+          transportDocNo: transport.transportDocNo.trim() || null,
+          transportDocDate: transport.transportDocDate || null,
+          ewayDistance: transport.ewayDistance ? Number(transport.ewayDistance) : null,
           items: validRows.map((r) => ({
             itemId: r.itemId,
             itemName: r.itemName || "Item",
@@ -541,6 +564,30 @@ export function CreateInvoicePage() {
           <div className="flex justify-between font-semibold text-slate-800">
             <span>Total Tax</span>
             <span>{summary.totalTax.toFixed(2)}</span>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+            <button
+              type="button"
+              onClick={() => setShowTransport((v) => !v)}
+              className="flex w-full items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Truck className="h-4 w-4 text-indigo-600" />
+                Transport Details (For E-Way Bill)
+                {(transport.transportName || transport.vehicleNumber) && (
+                  <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                    Added
+                  </span>
+                )}
+              </span>
+              {showTransport ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+            {showTransport && (
+              <div className="mt-3 border-t border-slate-200 pt-3">
+                <TransportDetailsSection value={transport} onChange={setTransport} />
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

@@ -103,10 +103,19 @@ model Customer {
   gstin            String?
   imageUrl         String?
   customerType     String    @default("RETAIL") // RETAIL | CONTRACTOR | WHOLESALE
-  creditLimit    Float     @default(0)
-  openingBalance Float     @default(0)
-  currentBalance Float     @default(0)
-  isActive       Boolean   @default(true)
+  creditLimit       Float     @default(0)
+  openingBalance    Float     @default(0)
+  currentBalance    Float     @default(0)
+  transportDelivery String?
+  transportName     String?
+  transportPerson   String?
+  transportPhone    String?
+  transportId       String?
+  vehicleNumber     String?
+  transportDocNo    String?
+  transportDocDate  DateTime?
+  ewayDistance      Float?
+  isActive          Boolean   @default(true)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   invoices       Invoice[]
@@ -136,9 +145,18 @@ model Vendor {
   bankName       String?
   accountNumber  String?
   ifscCode       String?
-  openingBalance Float      @default(0)
-  currentBalance Float      @default(0)
-  isActive       Boolean    @default(true)
+  openingBalance    Float      @default(0)
+  currentBalance    Float      @default(0)
+  transportDelivery String?
+  transportName     String?
+  transportPerson   String?
+  transportPhone    String?
+  transportId       String?
+  vehicleNumber     String?
+  transportDocNo    String?
+  transportDocDate  DateTime?
+  ewayDistance      Float?
+  isActive          Boolean    @default(true)
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
   purchases      Purchase[]
@@ -287,6 +305,20 @@ model Invoice {
   poDate                 DateTime?
   customFields           String?       // JSON array of { label, value }
   notes                  String?
+  transportDelivery      String?
+  transportName          String?
+  transportPerson        String?
+  transportPhone         String?
+  transportId            String?
+  vehicleNumber          String?
+  transportDocNo         String?
+  transportDocDate       DateTime?
+  ewayDistance           Float?
+  ewayBillNumber         String?
+  ewayBillDate           DateTime?
+  irn                    String?
+  ackNo                  String?
+  ackDate                DateTime?
   originalInvoiceId      String?
   createdById            String?
   createdBy              User?         @relation(fields: [createdById], references: [id])

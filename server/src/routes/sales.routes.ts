@@ -72,6 +72,15 @@ const createInvoiceSchema = z.object({
     .nullable(),
   notes: z.string().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  transportDelivery: z.string().optional().nullable(),
+  transportName: z.string().optional().nullable(),
+  transportPerson: z.string().optional().nullable(),
+  transportPhone: z.string().optional().nullable(),
+  transportId: z.string().optional().nullable(),
+  vehicleNumber: z.string().optional().nullable(),
+  transportDocNo: z.string().optional().nullable(),
+  transportDocDate: z.string().optional().nullable(),
+  ewayDistance: z.number().min(0).optional().nullable(),
   items: z.array(lineSchema).min(1),
 });
 
@@ -389,6 +398,15 @@ router.post(
           poDate: body.poDate ? new Date(body.poDate) : null,
           customFields: body.customFields?.length ? JSON.stringify(body.customFields) : null,
           notes: body.notes || null,
+          transportDelivery: body.transportDelivery || null,
+          transportName: body.transportName || null,
+          transportPerson: body.transportPerson || null,
+          transportPhone: body.transportPhone || null,
+          transportId: body.transportId || null,
+          vehicleNumber: body.vehicleNumber || null,
+          transportDocNo: body.transportDocNo || null,
+          transportDocDate: body.transportDocDate ? new Date(body.transportDocDate) : null,
+          ewayDistance: body.ewayDistance ?? null,
           invoiceDate: body.invoiceDate ? new Date(body.invoiceDate) : new Date(),
           dueDate: body.dueDate ? new Date(body.dueDate) : null,
           createdById: req.user!.id,
@@ -1203,5 +1221,306 @@ router.post(
     res.status(201).json({ challan });
   }
 );
+
+const transportEwbSchema = z.object({
+  transportDelivery: z.string().optional().nullable(),
+  transportName: z.string().optional().nullable(),
+  transportPerson: z.string().optional().nullable(),
+  transportPhone: z.string().optional().nullable(),
+  transportId: z.string().optional().nullable(),
+  vehicleNumber: z.string().optional().nullable(),
+  transportDocNo: z.string().optional().nullable(),
+  transportDocDate: z.string().optional().nullable(),
+  ewayDistance: z.number().min(0).optional().nullable(),
+  ewayBillNumber: z.string().optional().nullable(),
+  ewayBillDate: z.string().optional().nullable(),
+  irn: z.string().optional().nullable(),
+  ackNo: z.string().optional().nullable(),
+  ackDate: z.string().optional().nullable(),
+});
+
+router.patch(
+  "/:id/transport-ewb",
+  requireAuth,
+  requireRoles("ADMIN", "MANAGER", "CASHIER"),
+  validateBody(transportEwbSchema),
+  async (req, res) => {
+    const { id } = req.params as { id: string };
+    const orgId = req.user!.organizationId;
+    const existing = await prisma.invoice.findFirst({
+      where: { id, organizationId: orgId },
+    });
+    if (!existing) {
+      res.status(404).json({ error: "Invoice not found" });
+      return;
+    }
+
+    const b = req.body as z.infer<typeof transportEwbSchema>;
+    const updated = await prisma.invoice.update({
+      where: { id },
+      data: {
+        transportDelivery: b.transportDelivery ?? existing.transportDelivery,
+        transportName: b.transportName ?? existing.transportName,
+        transportPerson: b.transportPerson ?? existing.transportPerson,
+        transportPhone: b.transportPhone ?? existing.transportPhone,
+        transportId: b.transportId ?? existing.transportId,
+        vehicleNumber: b.vehicleNumber ?? existing.vehicleNumber,
+        transportDocNo: b.transportDocNo ?? existing.transportDocNo,
+        transportDocDate:
+          b.transportDocDate !== undefined
+            ? b.transportDocDate
+              ? new Date(b.transportDocDate)
+              : null
+            : existing.transportDocDate,
+        ewayDistance: b.ewayDistance !== undefined ? b.ewayDistance : existing.ewayDistance,
+        ewayBillNumber: b.ewayBillNumber !== undefined ? b.ewayBillNumber || null : existing.ewayBillNumber,
+        ewayBillDate:
+          b.ewayBillDate !== undefined
+            ? b.ewayBillDate
+              ? new Date(b.ewayBillDate)
+              : null
+            : existing.ewayBillDate,
+        irn: b.irn !== undefined ? b.irn || null : existing.irn,
+        ackNo: b.ackNo !== undefined ? b.ackNo || null : existing.ackNo,
+        ackDate:
+          b.ackDate !== undefined
+            ? b.ackDate
+              ? new Date(b.ackDate)
+              : null
+            : existing.ackDate,
+      },
+      include: { items: true, customer: true },
+    });
+
+    await logAudit({
+      organizationId: orgId,
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: "UPDATE",
+      entity: "INVOICE_EWB_TRANSPORT",
+      entityId: id,
+      details: {
+        invoiceNumber: updated.invoiceNumber,
+        ewayBillNumber: updated.ewayBillNumber,
+        irn: updated.irn,
+      },
+    });
+
+    res.json({ invoice: updated });
+  }
+);
+
+function formatGstDateDDMMYYYY(d: Date | string | null | undefined): string {
+  const dt = d ? new Date(d) : new Date();
+  const dd = String(dt.getDate()).padStart(2, "0");
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const yyyy = dt.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function mapTransportModeCode(delivery?: string | null): string {
+  const val = (delivery || "").toLowerCase();
+  if (val.includes("rail")) return "2";
+  if (val.includes("air")) return "3";
+  if (val.includes("ship")) return "4";
+  return "1"; // Road
+}
+
+router.get("/:id/ewb-json", requireAuth, async (req, res) => {
+  const { id } = req.params as { id: string };
+  const orgId = req.user!.organizationId;
+  const [invoice, shop] = await Promise.all([
+    prisma.invoice.findFirst({
+      where: { id, organizationId: orgId },
+      include: { items: true, customer: true },
+    }),
+    prisma.shopProfile.findUnique({ where: { id: orgId } }),
+  ]);
+
+  if (!invoice) {
+    res.status(404).json({ error: "Invoice not found" });
+    return;
+  }
+
+  const fromPin = parseInt(String(shop?.pincode || "0").replace(/\D/g, ""), 10) || 400001;
+  const toPin = parseInt(String(invoice.customer?.pincode || "0").replace(/\D/g, ""), 10) || fromPin;
+  const fromState = parseInt(String(shop?.stateCode || "27"), 10) || 27;
+  const toState = parseInt(String(invoice.customerStateCode || fromState), 10) || fromState;
+
+  const docType =
+    invoice.invoiceType === "CHALLAN"
+      ? "CHL"
+      : invoice.invoiceType === "BILL_OF_SUPPLY"
+        ? "BIL"
+        : "INV";
+
+  const ewbPayload = {
+    version: "1.0.0823",
+    billLists: [
+      {
+        userGstin: shop?.gstin || "",
+        supplyType: "O",
+        subSupplyType: 1,
+        docType,
+        docNo: invoice.invoiceNumber,
+        docDate: formatGstDateDDMMYYYY(invoice.invoiceDate),
+        fromGstin: shop?.gstin || "URP",
+        fromTrdName: shop?.legalName || shop?.name || "",
+        fromAddr1: shop?.address || "",
+        fromAddr2: "",
+        fromPlace: shop?.city || "",
+        fromPincode: fromPin,
+        fromStateCode: fromState,
+        actualFromStateCode: fromState,
+        toGstin: invoice.customerGstin || "URP",
+        toTrdName: invoice.customerName,
+        toAddr1: invoice.customer?.address || "",
+        toAddr2: invoice.customer?.landmark || "",
+        toPlace: invoice.customer?.city || "",
+        toPincode: toPin,
+        toStateCode: toState,
+        actualToStateCode: toState,
+        totalValue: round2(invoice.taxableAmount),
+        cgstValue: round2(invoice.cgstAmount),
+        sgstValue: round2(invoice.sgstAmount),
+        igstValue: round2(invoice.igstAmount),
+        cessValue: 0,
+        totInvValue: round2(invoice.totalAmount),
+        transMode: Number(mapTransportModeCode(invoice.transportDelivery)),
+        transDistance: Number(invoice.ewayDistance || 0),
+        transporterName: invoice.transportName || invoice.customer?.transportName || "",
+        transporterId: invoice.transportId || invoice.customer?.transportId || "",
+        transDocNo: invoice.transportDocNo || invoice.customer?.transportDocNo || "",
+        transDocDate: invoice.transportDocDate
+          ? formatGstDateDDMMYYYY(invoice.transportDocDate)
+          : "",
+        vehicleNo: (invoice.vehicleNumber || invoice.customer?.vehicleNumber || "").toUpperCase(),
+        vehicleType: (invoice.transportDelivery || "").toLowerCase().includes("over") ? "O" : "R",
+        itemList: invoice.items.map((it, idx) => ({
+          itemNo: idx + 1,
+          productName: it.itemName,
+          productDesc: it.itemNote || it.itemName,
+          hsnCode: parseInt(String(it.hsnCode || "0").replace(/\D/g, ""), 10) || 0,
+          quantity: it.quantity,
+          qtyUnit: (it.unitName || "PCS").toUpperCase().slice(0, 3),
+          taxableAmount: round2(it.taxableAmount),
+          sgstRate: invoice.isInterState ? 0 : round2(it.gstRate / 2),
+          cgstRate: invoice.isInterState ? 0 : round2(it.gstRate / 2),
+          igstRate: invoice.isInterState ? round2(it.gstRate) : 0,
+          cessRate: 0,
+        })),
+      },
+    ],
+  };
+
+  res.json(ewbPayload);
+});
+
+router.get("/:id/einvoice-json", requireAuth, async (req, res) => {
+  const { id } = req.params as { id: string };
+  const withEwb = req.query.withEwb === "true" || req.query.withEwb === "1";
+  const orgId = req.user!.organizationId;
+  const [invoice, shop] = await Promise.all([
+    prisma.invoice.findFirst({
+      where: { id, organizationId: orgId },
+      include: { items: true, customer: true },
+    }),
+    prisma.shopProfile.findUnique({ where: { id: orgId } }),
+  ]);
+
+  if (!invoice) {
+    res.status(404).json({ error: "Invoice not found" });
+    return;
+  }
+
+  const fromPin = parseInt(String(shop?.pincode || "0").replace(/\D/g, ""), 10) || 400001;
+  const toPin = parseInt(String(invoice.customer?.pincode || "0").replace(/\D/g, ""), 10) || fromPin;
+  const buyerGstin = invoice.customerGstin || "URP";
+
+  const einvPayload: Record<string, unknown> = {
+    Version: "1.1",
+    TranDtls: {
+      TaxSch: "GST",
+      SupTyp: buyerGstin === "URP" ? "B2C" : "B2B",
+      RegRev: "N",
+      IgstOnIntra: "N",
+    },
+    DocDtls: {
+      Typ: invoice.invoiceType === "CREDIT_NOTE" ? "CRN" : "INV",
+      No: invoice.invoiceNumber,
+      Dt: formatGstDateDDMMYYYY(invoice.invoiceDate),
+    },
+    SellerDtls: {
+      Gstin: shop?.gstin || "",
+      LglNm: shop?.legalName || shop?.name || "",
+      TrdNm: shop?.name || "",
+      Addr1: shop?.address || "-",
+      Loc: shop?.city || "-",
+      Pin: fromPin,
+      Stcd: String(shop?.stateCode || "27"),
+      Ph: shop?.phone || undefined,
+      Em: shop?.email || undefined,
+    },
+    BuyerDtls: {
+      Gstin: buyerGstin,
+      LglNm: invoice.customerName,
+      TrdNm: invoice.customerName,
+      Pos: String(invoice.customerStateCode || shop?.stateCode || "27"),
+      Addr1: invoice.customer?.address || "-",
+      Loc: invoice.customer?.city || "-",
+      Pin: toPin,
+      Stcd: String(invoice.customerStateCode || "27"),
+      Ph: invoice.customerPhone || undefined,
+      Em: invoice.customer?.email || undefined,
+    },
+    ItemList: invoice.items.map((it, idx) => {
+      const grossAmt = round2(it.rate * it.quantity);
+      return {
+        SlNo: String(idx + 1),
+        PrdDesc: it.itemName,
+        IsServc: "N",
+        HsnCd: it.hsnCode || "0000",
+        Qty: it.quantity,
+        Unit: (it.unitName || "PCS").toUpperCase().slice(0, 3),
+        UnitPrice: round2(it.rate),
+        TotAmt: grossAmt,
+        Discount: round2(it.discountAmount),
+        AssAmt: round2(it.taxableAmount),
+        GstRt: round2(it.gstRate),
+        IgstAmt: round2(it.igstAmount),
+        CgstAmt: round2(it.cgstAmount),
+        SgstAmt: round2(it.sgstAmount),
+        TotItemVal: round2(it.totalAmount),
+      };
+    }),
+    ValDtls: {
+      AssVal: round2(invoice.taxableAmount),
+      CgstVal: round2(invoice.cgstAmount),
+      SgstVal: round2(invoice.sgstAmount),
+      IgstVal: round2(invoice.igstAmount),
+      Discount: round2(invoice.discountAmount),
+      OthChrg: round2(invoice.additionalChargeAmount),
+      RndOffAmt: round2(invoice.roundOff),
+      TotInvVal: round2(invoice.totalAmount),
+    },
+  };
+
+  if (withEwb) {
+    einvPayload.EwbDtls = {
+      TransId: invoice.transportId || invoice.customer?.transportId || undefined,
+      TransName: invoice.transportName || invoice.customer?.transportName || undefined,
+      Distance: Number(invoice.ewayDistance || invoice.customer?.ewayDistance || 0),
+      TransDocNo: invoice.transportDocNo || invoice.customer?.transportDocNo || undefined,
+      TransDocDt: invoice.transportDocDate
+        ? formatGstDateDDMMYYYY(invoice.transportDocDate)
+        : undefined,
+      VehNo: (invoice.vehicleNumber || invoice.customer?.vehicleNumber || "").toUpperCase() || undefined,
+      VehType: (invoice.transportDelivery || "").toLowerCase().includes("over") ? "O" : "R",
+      TransMode: mapTransportModeCode(invoice.transportDelivery || invoice.customer?.transportDelivery),
+    };
+  }
+
+  res.json(einvPayload);
+});
 
 export default router;

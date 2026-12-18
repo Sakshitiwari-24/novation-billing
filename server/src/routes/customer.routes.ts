@@ -31,6 +31,15 @@ const customerSchema = z.object({
   customerType: z.enum(["RETAIL", "CONTRACTOR", "WHOLESALE"]).default("RETAIL"),
   creditLimit: z.number().min(0).default(0),
   openingBalance: z.number().default(0),
+  transportDelivery: z.string().optional().nullable(),
+  transportName: z.string().optional().nullable(),
+  transportPerson: z.string().optional().nullable(),
+  transportPhone: z.string().optional().nullable(),
+  transportId: z.string().optional().nullable(),
+  vehicleNumber: z.string().optional().nullable(),
+  transportDocNo: z.string().optional().nullable(),
+  transportDocDate: z.string().optional().nullable(),
+  ewayDistance: z.number().min(0).optional().nullable(),
 });
 
 router.get("/", requireAuth, async (req, res) => {
@@ -75,6 +84,7 @@ router.post(
         organizationId: req.user!.organizationId,
         email: data.email || null,
         currentBalance: data.openingBalance,
+        transportDocDate: data.transportDocDate ? new Date(data.transportDocDate) : null,
       },
     });
     await logAudit({
@@ -109,6 +119,9 @@ router.put(
       data: {
         ...data,
         email: data.email === "" ? null : data.email,
+        ...(data.transportDocDate !== undefined
+          ? { transportDocDate: data.transportDocDate ? new Date(data.transportDocDate) : null }
+          : {}),
       },
     });
     await logAudit({

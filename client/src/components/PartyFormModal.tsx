@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { X, Save, ClipboardList, Info, ImagePlus, Trash2 } from "lucide-react";
+import { X, Save, ClipboardList, Info, ImagePlus, Trash2, Truck } from "lucide-react";
 import { api } from "@/lib/api";
 import { INDIAN_STATES } from "@/lib/format";
 import { compressImageFile } from "@/lib/imageUpload";
 import { Input, Select } from "@/components/ui";
+import {
+  EMPTY_TRANSPORT_DETAILS,
+  extractTransportDetails,
+  TransportDetailsData,
+  TransportDetailsSection,
+} from "@/components/TransportDetailsSection";
 
 export type CompanyTypeOption = "CUSTOMER" | "VENDOR" | "BOTH";
 
@@ -47,6 +53,7 @@ export function PartyFormModal({
     creditLimit: 0,
     openingBalance: 0,
   });
+  const [transport, setTransport] = useState<TransportDetailsData>({ ...EMPTY_TRANSPORT_DETAILS });
 
   useEffect(() => {
     if (!open) return;
@@ -75,6 +82,7 @@ export function PartyFormModal({
         creditLimit: editingRecord.creditLimit || 0,
         openingBalance: editingRecord.openingBalance || 0,
       });
+      setTransport(extractTransportDetails(editingRecord));
     } else {
       setForm({
         gstin: "",
@@ -97,6 +105,7 @@ export function PartyFormModal({
         creditLimit: 0,
         openingBalance: 0,
       });
+      setTransport({ ...EMPTY_TRANSPORT_DETAILS });
     }
   }, [open, editingRecord, defaultCompanyType]);
 
@@ -146,6 +155,15 @@ export function PartyFormModal({
         gstin: form.gstin,
         imageUrl: form.imageUrl || null,
         openingBalance: Number(form.openingBalance || 0),
+        transportDelivery: transport.transportDelivery || null,
+        transportName: transport.transportName.trim() || null,
+        transportPerson: transport.transportPerson.trim() || null,
+        transportPhone: transport.transportPhone.trim() || null,
+        transportId: transport.transportId.trim() || null,
+        vehicleNumber: transport.vehicleNumber.trim() || null,
+        transportDocNo: transport.transportDocNo.trim() || null,
+        transportDocDate: transport.transportDocDate || null,
+        ewayDistance: transport.ewayDistance ? Number(transport.ewayDistance) : null,
       };
 
       let savedCustomer: any = null;
@@ -533,6 +551,17 @@ export function PartyFormModal({
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Transport Details (for E-Way Bill) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2">
+                <Truck className="h-4 w-4 text-indigo-600" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Transport Details (E-Way Bill)
+                </h4>
+              </div>
+              <TransportDetailsSection value={transport} onChange={setTransport} />
             </div>
           </div>
         </div>
