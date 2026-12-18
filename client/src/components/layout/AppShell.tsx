@@ -136,7 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-slate-50/80">
+    <div className="flex min-h-screen bg-slate-100/75">
       <aside className="hidden w-64 shrink-0 lg:block no-print">
         <div className="sticky top-0 h-screen">
           <SidebarContent />
@@ -159,7 +159,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-15 items-center justify-between border-b border-slate-200/80 bg-white/85 px-4 backdrop-blur-md lg:px-6 no-print">
+        <header className="sticky top-0 z-30 flex h-15 items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 shadow-2xs backdrop-blur-md lg:px-6 no-print">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileOpen(true)}
@@ -192,6 +192,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            {shop?.gstin && (
+              <span className="hidden md:inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-600">
+                GSTIN: {shop.gstin}
+              </span>
+            )}
             <Link
               to="/payment-in"
               className="hidden sm:inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"

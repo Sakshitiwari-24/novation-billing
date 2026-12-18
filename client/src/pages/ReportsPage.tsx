@@ -459,77 +459,30 @@ export function ReportsPage() {
   // ==================== TILE DIRECTORY VIEW ====================
   if (!activeReport) {
     return (
-      <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm md:flex-row min-h-[75vh]">
-        {/* Left Dark-Blue Categories Sidebar */}
-        <aside className="w-full shrink-0 bg-gradient-to-b from-[#0f2b6b] to-[#0b1f4e] p-4 text-white md:w-60">
-          <div className="mb-5 flex items-center gap-2.5 px-2 pt-1">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/30 text-blue-200">
-              <LayoutGrid className="h-4 w-4" />
-            </div>
-            <span className="text-base font-bold tracking-tight">Reports</span>
-          </div>
-
-          <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-wider text-blue-200/70">
-            Categories
-          </p>
-
-          <nav className="space-y-1">
-            {CATEGORIES.map((cat) => {
-              const CatIcon = cat.icon;
-              const count =
-                cat.id === "ALL"
-                  ? REPORT_TILES.length
-                  : REPORT_TILES.filter((t) => t.category === cat.id).length;
-              const active = selectedCategory === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition-all cursor-pointer ${
-                    active
-                      ? "bg-white/15 text-white ring-1 ring-white/20 shadow-xs"
-                      : "text-blue-100/80 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <CatIcon className={`h-3.5 w-3.5 ${active ? "text-blue-200" : "text-blue-300/70"}`} />
-                    <span>{cat.label}</span>
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      active ? "bg-blue-400/35 text-white" : "bg-white/10 text-blue-200"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="mt-6 border-t border-white/10 pt-3 px-2 text-[11px] text-blue-200/70">
-            {CATEGORIES.length - 1} Categories • {REPORT_TILES.length} Reports
-          </div>
-        </aside>
-
-        {/* Right Tiles Content Area */}
-        <div className="flex-1 p-5 sm:p-6 space-y-6 bg-slate-50/70">
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-2xs">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-bold tracking-tight text-slate-900">Business Reports</h2>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-100">
-                  {REPORT_TILES.length} Reports
-                </span>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-100">
-                  Excel • CSV • PDF
-                </span>
+      <div className="space-y-6">
+        {/* Clean Modern Reports Header + Category Filter Pills */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-500/20">
+                <LayoutGrid className="h-5 w-5" />
               </div>
-              <p className="text-xs text-slate-500">
-                Select any report tile below to view live analytics, filter by date, and export.
-              </p>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-bold tracking-tight text-slate-900">Business Reports</h2>
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-100">
+                    {REPORT_TILES.length} Live Reports
+                  </span>
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-100">
+                    Excel • CSV • PDF
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Select any report below to view live analytics, filter by date, and export.
+                </p>
+              </div>
             </div>
+
             <div className="relative w-full sm:w-72">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <Input
@@ -551,89 +504,122 @@ export function ReportsPage() {
             </div>
           </div>
 
-          {visibleSections.length === 0 ? (
-            <Card className="p-8 text-center text-sm text-slate-500">
-              No reports match "{searchQuery}".{" "}
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="font-semibold text-indigo-600 hover:underline cursor-pointer"
-              >
-                Clear search
-              </button>
-            </Card>
-          ) : (
-            <div className="space-y-6">
-              {visibleSections.map((sec) => {
-                const SecIcon = sec.icon;
-                const theme = CATEGORY_THEMES[sec.id as Exclude<CategoryId, "ALL">];
-                return (
-                  <div key={sec.id} className="space-y-3">
-                    <div className="flex items-center gap-2.5 border-b border-slate-200/80 pb-2">
-                      <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${theme.sectionIcon}`}>
-                        <SecIcon className="h-3.5 w-3.5" />
-                      </span>
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                        {sec.label}
-                      </h3>
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${theme.sectionBadge}`}>
-                        {sec.tiles.length}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                      {sec.tiles.map((tile) => {
-                        const Icon = tile.icon;
-                        return (
-                          <button
-                            key={tile.id}
-                            type="button"
-                            onClick={() => {
-                              const params = new URLSearchParams();
-                              if (from) params.set("from", from);
-                              if (to) params.set("to", to);
-                              const qs = params.toString() ? `?${params.toString()}` : "";
-                              const cached = readApiCache(`/reports/${tile.endpoint}${qs}`);
-                              setData(cached || null);
-                              setActiveReport(tile);
-                            }}
-                            className={`group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${theme.tileHover}`}
-                          >
-                            <div className="flex items-start gap-3.5">
-                              <div
-                                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors ${theme.tileIcon}`}
-                              >
-                                <Icon className="h-5 w-5" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className={`text-sm font-semibold text-slate-900 transition-colors ${theme.tileTitleHover}`}>
-                                  {tile.title}
-                                </p>
-                                <p className="mt-0.5 text-xs text-slate-500 leading-relaxed">
-                                  {tile.subtitle}
-                                </p>
-                              </div>
-                            </div>
-                            <div className="mt-3.5 flex items-center justify-between border-t border-slate-100 pt-2.5">
-                              <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                                {sec.label}
-                              </span>
-                              <span
-                                className={`inline-flex items-center gap-1 text-[11px] font-semibold opacity-75 transition-all group-hover:opacity-100 group-hover:translate-x-0.5 ${theme.viewText}`}
-                              >
-                                Open Report <ChevronRight className="h-3 w-3" />
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3.5">
+            {CATEGORIES.map((cat) => {
+              const CatIcon = cat.icon;
+              const count =
+                cat.id === "ALL"
+                  ? REPORT_TILES.length
+                  : REPORT_TILES.filter((t) => t.category === cat.id).length;
+              const active = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    active
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-500/20"
+                      : "border border-slate-200 bg-slate-50/80 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <CatIcon className="h-3.5 w-3.5" />
+                  <span>{cat.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      active ? "bg-white/20 text-white" : "bg-white text-slate-500 border border-slate-200"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
+
+        {visibleSections.length === 0 ? (
+          <Card className="p-10 text-center text-sm text-slate-500">
+            No reports match "{searchQuery}".{" "}
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="font-semibold text-indigo-600 hover:underline cursor-pointer"
+            >
+              Clear search
+            </button>
+          </Card>
+        ) : (
+          <div className="space-y-6">
+            {visibleSections.map((sec) => {
+              const SecIcon = sec.icon;
+              const theme = CATEGORY_THEMES[sec.id as Exclude<CategoryId, "ALL">];
+              return (
+                <div key={sec.id} className="space-y-3">
+                  <div className="flex items-center gap-2.5 border-b border-slate-200/80 pb-2">
+                    <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${theme.sectionIcon}`}>
+                      <SecIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      {sec.label}
+                    </h3>
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${theme.sectionBadge}`}>
+                      {sec.tiles.length}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {sec.tiles.map((tile) => {
+                      const Icon = tile.icon;
+                      return (
+                        <button
+                          key={tile.id}
+                          type="button"
+                          onClick={() => {
+                            const params = new URLSearchParams();
+                            if (from) params.set("from", from);
+                            if (to) params.set("to", to);
+                            const qs = params.toString() ? `?${params.toString()}` : "";
+                            const cached = readApiCache(`/reports/${tile.endpoint}${qs}`);
+                            setData(cached || null);
+                            setActiveReport(tile);
+                          }}
+                          className={`group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4.5 text-left shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${theme.tileHover}`}
+                        >
+                          <div className="flex items-start gap-3.5">
+                            <div
+                              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors ${theme.tileIcon}`}
+                            >
+                              <Icon className="h-5 w-5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-sm font-semibold text-slate-900 transition-colors ${theme.tileTitleHover}`}>
+                                {tile.title}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-500 leading-relaxed">
+                                {tile.subtitle}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="mt-3.5 flex items-center justify-between border-t border-slate-100 pt-2.5">
+                            <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                              {sec.label}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-semibold opacity-75 transition-all group-hover:opacity-100 group-hover:translate-x-0.5 ${theme.viewText}`}
+                            >
+                              Open Report <ChevronRight className="h-3 w-3" />
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   }
