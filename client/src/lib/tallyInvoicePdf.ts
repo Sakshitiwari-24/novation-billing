@@ -476,6 +476,7 @@ export async function buildTallyInvoicePdf(
   // Tax Amount in words + Reverse Charge + Bank Details + Declaration + Signature
   const bankDetails = [
     "Company's Bank Details",
+    shop.legalName ? `A/c Holder's Name: ${shop.legalName}` : "",
     `Bank Name: ${shop.bankName || "-"}`,
     `A/c No.: ${shop.accountNumber || "-"}`,
     `Branch & IFS Code: ${shop.branchName || "-"} / ${shop.ifscCode || "-"}`,

@@ -21,6 +21,7 @@ export interface AuthUser {
 export interface ShopProfile {
   id: string;
   name: string;
+  legalName?: string | null;
   logoUrl?: string | null;
   signatureUrl?: string | null;
   upiQrUrl?: string | null;

@@ -205,8 +205,21 @@ export function SettingsPage() {
               <div>
                 <label className="mb-1 block font-medium">Shop / Organization Name</label>
                 <Input
+                  placeholder="Enter shop / trade name"
                   value={shopForm.name || ""}
                   onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })}
+                  disabled={!isAdmin}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">
+                  Legal Name{" "}
+                  <span className="font-normal text-slate-400">(Account Holder / Registered Name)</span>
+                </label>
+                <Input
+                  placeholder="Enter legal / account holder name (if different from shop name)"
+                  value={shopForm.legalName || ""}
+                  onChange={(e) => setShopForm({ ...shopForm, legalName: e.target.value })}
                   disabled={!isAdmin}
                 />
               </div>

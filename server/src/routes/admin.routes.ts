@@ -22,6 +22,7 @@ router.get("/shop", requireAuth, async (req, res) => {
 
 const shopSchema = z.object({
   name: z.string().min(2),
+  legalName: z.string().optional().nullable().default(""),
   logoUrl: z.string().optional().nullable(),
   signatureUrl: z.string().optional().nullable(),
   upiQrUrl: z.string().optional().nullable(),
