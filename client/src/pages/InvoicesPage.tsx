@@ -20,6 +20,7 @@ import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
 import { getDatePresetRange, type DatePresetKey } from "@/lib/datePresets";
 import { exportSalesInvoiceReportExcel } from "@/lib/invoiceReportExcel";
+import { buildTallyInvoicePdf } from "@/lib/tallyInvoicePdf";
 import { Button, Input, Select, Badge, Dialog, DataTable, Card } from "@/components/ui";
 import { InvoicePrintModal, type PrintableInvoice } from "@/components/print/InvoicePrintModal";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -268,21 +269,85 @@ export function InvoicesPage() {
   };
 
   const getDueReminderLink = (inv: any) => {
+    const itemsList = Array.isArray(inv.items) && inv.items.length > 0
+      ? inv.items
+          .map(
+            (it: any, idx: number) =>
+              `  ${idx + 1}. ${it.itemName} (${it.quantity} ${it.unitName || "pcs"}) - ${formatINR(it.totalAmount)}`
+          )
+          .join("\n")
+      : null;
+
     const msg = [
-      `Hello ${inv.customerName},`,
-      `Payment Reminder from *${shop?.name || "NovationBilling"}*`,
-      `Invoice No: *${inv.invoiceNumber}*`,
-      `Invoice Date: ${formatDate(inv.invoiceDate)}`,
-      inv.dueDate ? `Due Date: ${formatDate(inv.dueDate)}` : null,
-      `Bill Total: ${formatINR(inv.totalAmount)}`,
-      `Paid: ${formatINR(inv.paidAmount)}`,
-      `*Balance Due: ${formatINR(inv.balanceAmount)}*`,
-      shop?.upiId ? `Pay via UPI: ${shop.upiId}` : null,
-      `Please arrange payment at your earliest convenience. Thank you!`,
+      `Dear *${inv.customerName}*,`,
+      ``,
+      `This is a formal payment reminder from *${shop?.name || "Our Firm"}*${shop?.gstin ? ` (GSTIN: ${shop.gstin})` : ""}.`,
+      ``,
+      `*Invoice Details:*`,
+      `• Invoice No.: *${inv.invoiceNumber}*`,
+      `• Purchase / Invoice Date: ${formatDate(inv.invoiceDate)}`,
+      inv.dueDate ? `• Due Date: ${formatDate(inv.dueDate)}` : null,
+      itemsList ? `*Products Purchased:*\n${itemsList}` : null,
+      `• Invoice Total: ${formatINR(inv.totalAmount)}`,
+      `• Amount Paid: ${formatINR(inv.paidAmount)}`,
+      `• *Balance Due: ${formatINR(inv.balanceAmount)}*`,
+      ``,
+      shop?.upiId ? `UPI ID for Payment: *${shop.upiId}*` : null,
+      shop?.bankName && shop?.accountNumber
+        ? `Bank: ${shop.bankName} | A/c: ${shop.accountNumber}${shop.ifscCode ? ` | IFSC: ${shop.ifscCode}` : ""}`
+        : null,
+      ``,
+      `Kindly arrange the outstanding payment at your earliest convenience. Please ignore this message if payment has already been made.`,
+      ``,
+      `Warm regards,`,
+      `*${shop?.name || "Accounts Team"}*`,
+      shop?.phone ? `Ph: ${shop.phone}` : null,
     ]
-      .filter(Boolean)
+      .filter((line) => line !== null)
       .join("\n");
     return buildWhatsAppUrl(inv.customerPhone || inv.customer?.phone, msg);
+  };
+
+  const handleSendInvoicePdfWhatsApp = async (inv: any) => {
+    try {
+      const fullInv =
+        Array.isArray(inv.items) && inv.items.length > 0
+          ? inv
+          : (await api<{ invoice: any }>(`/invoices/${inv.id}`)).invoice;
+
+      if (!shop) throw new Error("Shop profile is still loading. Please try again.");
+      const { doc, fileName } = await buildTallyInvoicePdf(fullInv, shop, {
+        copyLabel: "Original for Recipient",
+      });
+      const pdfBlob = doc.output("blob");
+      const pdfFile = new File([pdfBlob], fileName, { type: "application/pdf" });
+
+      const shortMsg = [
+        `Dear ${fullInv.customerName},`,
+        `Please find attached Tax Invoice *${fullInv.invoiceNumber}* dated ${formatDate(fullInv.invoiceDate)} from *${shop?.name || "Our Firm"}* for *${formatINR(fullInv.totalAmount)}*${fullInv.balanceAmount > 0 ? ` (Balance Due: ${formatINR(fullInv.balanceAmount)})` : " (Paid)"}.`,
+        `Thank you for your business!`,
+      ].join("\n");
+
+      const nav = navigator as any;
+      if (nav.canShare && nav.canShare({ files: [pdfFile] })) {
+        await nav.share({
+          title: `Invoice ${fullInv.invoiceNumber}`,
+          text: shortMsg,
+          files: [pdfFile],
+        });
+        return;
+      }
+
+      // Desktop fallback: download the PDF and open WhatsApp with the short formal message
+      doc.save(fileName);
+      window.open(
+        buildWhatsAppUrl(fullInv.customerPhone || fullInv.customer?.phone, shortMsg),
+        "_blank",
+        "noopener,noreferrer"
+      );
+    } catch (err: any) {
+      alert(err?.message || "Could not prepare invoice PDF for WhatsApp.");
+    }
   };
 
   const getReceiptWhatsAppLink = (payment: any, inv: any) => {
@@ -883,6 +948,16 @@ export function InvoicesPage() {
                   <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Reminder
                 </a>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMenu(null);
+                  handleSendInvoicePdfWhatsApp(inv);
+                }}
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+              >
+                <FileDown className="h-3.5 w-3.5" /> Send Invoice PDF (WhatsApp)
+              </button>
               <button
                 type="button"
                 onClick={() => {

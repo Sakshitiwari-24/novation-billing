@@ -17,6 +17,7 @@ import {
   ArrowUpRight,
   Wrench,
   ShieldCheck,
+  ArrowLeft,
 } from "lucide-react";
 import { useAuth, UserRole } from "@/store/auth";
 import { cn, Badge } from "@/components/ui";
@@ -166,6 +167,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu className="h-5 w-5" />
             </button>
+            {location.pathname !== "/" && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.history.length > 1) navigate(-1);
+                  else navigate("/");
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
+                title="Go back to previous page"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Back</span>
+              </button>
+            )}
             <div>
               <h1 className="text-sm font-bold text-slate-900">
                 {NAV_ITEMS.find((n) => n.to === location.pathname)?.label || "NovationBilling"}
