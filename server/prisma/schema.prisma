@@ -351,6 +351,8 @@ model Purchase {
   paidAmount     Float          @default(0)
   balanceAmount  Float          @default(0)
   notes          String?
+  source         String         @default("MANUAL")
+  attachmentUrl  String?
   createdById    String?
   createdBy      User?          @relation(fields: [createdById], references: [id])
   purchaseDate   DateTime       @default(now())

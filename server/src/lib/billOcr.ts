@@ -59,6 +59,74 @@ export interface OcrFileInput {
   name?: string;
 }
 
+export function validateMagicBytes(base64: string, mimeType: string): boolean {
+  try {
+    const buf = Buffer.from(base64.slice(0, 64), "base64");
+    if (buf.length < 4) return false;
+    if (mimeType === "image/jpeg" || mimeType === "image/jpg") {
+      return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    }
+    if (mimeType === "image/png") {
+      return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    }
+    if (mimeType === "image/webp") {
+      return (
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+        buf.subarray(8, 12).toString("ascii") === "WEBP"
+      );
+    }
+    if (mimeType === "application/pdf") {
+      return buf.subarray(0, 4).toString("ascii") === "%PDF";
+    }
+    if (mimeType === "image/heic" || mimeType === "image/heif") {
+      return buf.length >= 12 && buf.subarray(4, 8).toString("ascii") === "ftyp";
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeStr(val: string | null | undefined): string | null {
+  if (val == null) return null;
+  const cleaned = val
+    .replace(/<[^>]*>/g, "")
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+export function sanitizeExtractedBill(bill: ExtractedBill): ExtractedBill {
+  return {
+    vendor: {
+      name: sanitizeStr(bill.vendor.name),
+      gstin: sanitizeStr(bill.vendor.gstin)?.toUpperCase() || null,
+      address: sanitizeStr(bill.vendor.address),
+      state: sanitizeStr(bill.vendor.state),
+      mobile: sanitizeStr(bill.vendor.mobile),
+      pan: sanitizeStr(bill.vendor.pan)?.toUpperCase() || null,
+    },
+    header: {
+      billNumber: sanitizeStr(bill.header.billNumber),
+      billDate: sanitizeStr(bill.header.billDate),
+      dueDate: sanitizeStr(bill.header.dueDate),
+      placeOfSupply: sanitizeStr(bill.header.placeOfSupply),
+      reverseCharge: bill.header.reverseCharge,
+    },
+    items: bill.items.map((it) => ({
+      ...it,
+      name: sanitizeStr(it.name) || "",
+      hsnCode: sanitizeStr(it.hsnCode),
+      unit: sanitizeStr(it.unit),
+    })),
+    totals: {
+      ...bill.totals,
+      paymentStatus: sanitizeStr(bill.totals.paymentStatus),
+    },
+  };
+}
+
 const EXTRACTION_PROMPT = `You are an expert Indian GST Purchase Invoice / Bill data extractor.
 Extract structured data from the attached vendor bill/invoice image(s) or PDF.
 CRITICAL RULES:
@@ -268,13 +336,15 @@ export function parseIndianGstBillText(rawText: string): ExtractedBill {
   const mobileMatch = rawText.match(/(?:\+91[\s\-]?)?([6-9][0-9]{9})\b/);
   const mobile = mobileMatch ? mobileMatch[1] : null;
 
-  const billNoMatch = rawText.match(/(?:invoice|bill|inv)\s*(?:no\.?|number|#)?\s*[:\-]?\s*([A-Z0-9\-\/]{2,25})/i);
+  const billNoMatch = rawText.match(
+    /(?:invoice|bill|inv)[ \t]*(?:no\.?|number|#)[ \t]*[:\-]?[ \t]*([A-Z0-9\-\/]{2,25})/i
+  );
   const billNumber = billNoMatch ? billNoMatch[1].trim() : null;
 
-  const dateMatch = rawText.match(/(?:date|dated)\s*[:\-]?\s*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}|\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2})/i);
+  const dateMatch = rawText.match(/(?:date|dated)[ \t]*[:\-]?[ \t]*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}|\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2})/i);
   const billDate = dateMatch ? normalizeDateCandidate(dateMatch[1]) : null;
 
-  const dueMatch = rawText.match(/due\s*date\s*[:\-]?\s*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}|\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2})/i);
+  const dueMatch = rawText.match(/due[ \t]*date[ \t]*[:\-]?[ \t]*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}|\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2})/i);
   const dueDate = dueMatch ? normalizeDateCandidate(dueMatch[1]) : null;
 
   const numAfter = (regex: RegExp): number | null => {
@@ -284,11 +354,11 @@ export function parseIndianGstBillText(rawText: string): ExtractedBill {
     return Number.isFinite(n) ? n : null;
   };
 
-  const grandTotal = numAfter(/(?:grand\s*total|net\s*amount|invoice\s*total|total\s*amount)\s*[:\-₹Rs.\s]*([0-9,]+\.?\d{0,2})/i);
-  const cgst = numAfter(/cgst\s*(?:@\s*\d+%?)?\s*[:\-₹Rs.\s]*([0-9,]+\.?\d{0,2})/i);
-  const sgst = numAfter(/sgst\s*(?:@\s*\d+%?)?\s*[:\-₹Rs.\s]*([0-9,]+\.?\d{0,2})/i);
-  const igst = numAfter(/igst\s*(?:@\s*\d+%?)?\s*[:\-₹Rs.\s]*([0-9,]+\.?\d{0,2})/i);
-  const taxableAmount = numAfter(/(?:taxable\s*(?:value|amount)|sub\s*total)\s*[:\-₹Rs.\s]*([0-9,]+\.?\d{0,2})/i);
+  const grandTotal = numAfter(/(?:grand[ \t]*total|net[ \t]*amount|invoice[ \t]*total|total[ \t]*amount)[ \t]*[:\-₹Rs.\s]*([0-9,]+\.?\d{0,2})/i);
+  const cgst = numAfter(/cgst(?:[ \t]*@?[ \t]*\d+(?:\.\d+)?%)?[ \t]*[:\-₹Rs.]+[ \t]*([0-9,]+\.?\d{0,2})/i);
+  const sgst = numAfter(/sgst(?:[ \t]*@?[ \t]*\d+(?:\.\d+)?%)?[ \t]*[:\-₹Rs.]+[ \t]*([0-9,]+\.?\d{0,2})/i);
+  const igst = numAfter(/igst(?:[ \t]*@?[ \t]*\d+(?:\.\d+)?%)?[ \t]*[:\-₹Rs.]+[ \t]*([0-9,]+\.?\d{0,2})/i);
+  const taxableAmount = numAfter(/(?:taxable[ \t]*(?:value|amount)|sub[ \t]*total)[ \t]*[:\-₹Rs.]+[ \t]*([0-9,]+\.?\d{0,2})/i);
 
   // Heuristic vendor name: first non-generic line in top 5 lines
   const vendorName =
@@ -380,16 +450,28 @@ export async function runBillExtraction(
   fallbackText?: string
 ): Promise<{ provider: string; extracted: ExtractedBill } | { needsClientOcr: true }> {
   if (process.env.GEMINI_API_KEY) {
-    return { provider: "gemini-vision", extracted: await extractWithGemini(files, process.env.GEMINI_API_KEY) };
+    return {
+      provider: "gemini-vision",
+      extracted: sanitizeExtractedBill(await extractWithGemini(files, process.env.GEMINI_API_KEY)),
+    };
   }
   if (process.env.OPENAI_API_KEY) {
-    return { provider: "openai-vision", extracted: await extractWithOpenAI(files, process.env.OPENAI_API_KEY) };
+    return {
+      provider: "openai-vision",
+      extracted: sanitizeExtractedBill(await extractWithOpenAI(files, process.env.OPENAI_API_KEY)),
+    };
   }
   if (process.env.ANTHROPIC_API_KEY) {
-    return { provider: "anthropic-vision", extracted: await extractWithAnthropic(files, process.env.ANTHROPIC_API_KEY) };
+    return {
+      provider: "anthropic-vision",
+      extracted: sanitizeExtractedBill(await extractWithAnthropic(files, process.env.ANTHROPIC_API_KEY)),
+    };
   }
   if (fallbackText && fallbackText.trim().length > 0) {
-    return { provider: "tesseract-rule-parser", extracted: parseIndianGstBillText(fallbackText) };
+    return {
+      provider: "tesseract-rule-parser",
+      extracted: sanitizeExtractedBill(parseIndianGstBillText(fallbackText)),
+    };
   }
   return { needsClientOcr: true };
 }
@@ -495,5 +577,55 @@ export async function matchExtractedBillToOrg(
     };
   });
 
-  return { matchedVendor, matchedItems };
+  // 3. Duplicate bill check
+  let duplicateWarning: { purchaseId: string; purchaseNumber: string; reason: string } | null = null;
+  if (matchedVendor) {
+    const billNo = extracted.header.billNumber?.trim();
+    if (billNo) {
+      const dupByNo = await prisma.purchase.findFirst({
+        where: {
+          organizationId: orgId,
+          vendorId: matchedVendor.id,
+          vendorBillNo: billNo,
+          status: { not: "CANCELLED" },
+        },
+        select: { id: true, purchaseNumber: true },
+      });
+      if (dupByNo) {
+        duplicateWarning = {
+          purchaseId: dupByNo.id,
+          purchaseNumber: dupByNo.purchaseNumber,
+          reason: `Vendor bill #${billNo} already exists (${dupByNo.purchaseNumber}).`,
+        };
+      }
+    }
+    if (!duplicateWarning && extracted.totals.grandTotal && extracted.header.billDate) {
+      const d = new Date(extracted.header.billDate);
+      if (!Number.isNaN(d.getTime())) {
+        const start = new Date(d);
+        start.setHours(0, 0, 0, 0);
+        const end = new Date(d);
+        end.setHours(23, 59, 59, 999);
+        const dupByAmt = await prisma.purchase.findFirst({
+          where: {
+            organizationId: orgId,
+            vendorId: matchedVendor.id,
+            totalAmount: extracted.totals.grandTotal,
+            purchaseDate: { gte: start, lte: end },
+            status: { not: "CANCELLED" },
+          },
+          select: { id: true, purchaseNumber: true },
+        });
+        if (dupByAmt) {
+          duplicateWarning = {
+            purchaseId: dupByAmt.id,
+            purchaseNumber: dupByAmt.purchaseNumber,
+            reason: `A bill for the same vendor, date, and amount (${extracted.totals.grandTotal}) already exists (${dupByAmt.purchaseNumber}).`,
+          };
+        }
+      }
+    }
+  }
+
+  return { matchedVendor, matchedItems, duplicateWarning };
 }

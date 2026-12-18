@@ -7,7 +7,14 @@ import { logAudit } from "../lib/audit";
 import { nextDocumentNumber } from "../lib/numbering";
 import { computeTaxLine, round2 } from "../lib/gst";
 import { withRetry } from "../lib/retry";
-import { matchExtractedBillToOrg, runBillExtraction } from "../lib/billOcr";
+import { createRateLimiter } from "../middleware/security";
+import { matchExtractedBillToOrg, runBillExtraction, validateMagicBytes } from "../lib/billOcr";
+
+const ocrLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: "Too many bill scan requests. Please wait a few minutes and try again.",
+});
 
 const router = Router();
 
@@ -34,6 +41,8 @@ const createPurchaseSchema = z.object({
   paymentMode: z.enum(["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"]).default("BANK_TRANSFER"),
   notes: z.string().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  source: z.enum(["MANUAL", "OCR"]).optional().default("MANUAL"),
+  attachmentUrl: z.string().max(1500000).optional().nullable(),
   items: z.array(purchaseItemSchema).min(1),
 });
 
@@ -189,6 +198,8 @@ router.post(
           paidAmount,
           balanceAmount,
           notes: body.notes || null,
+          source: body.source,
+          attachmentUrl: body.attachmentUrl || null,
           dueDate: body.dueDate ? new Date(body.dueDate) : null,
           createdById: req.user!.id,
           items: { create: computedItems },
@@ -274,6 +285,7 @@ router.post(
     );
 
     await logAudit({
+      organizationId: orgId,
       userId: req.user!.id,
       userName: req.user!.name,
       action: "CREATE",
@@ -283,6 +295,7 @@ router.post(
         purchaseNumber: purchase.purchaseNumber,
         type: purchase.purchaseType,
         totalAmount: purchase.totalAmount,
+        source: body.source.toLowerCase(),
       },
     });
 
@@ -392,6 +405,7 @@ const ocrExtractSchema = z.object({
 
 router.post(
   "/ocr-extract",
+  ocrLimiter,
   requireAuth,
   requireRoles("ADMIN", "MANAGER", "INVENTORY_MANAGER"),
   validateBody(ocrExtractSchema),
@@ -401,6 +415,14 @@ router.post(
 
     if (files.length === 0 && !fallbackText) {
       return res.status(400).json({ error: "Please upload a bill image or PDF." });
+    }
+
+    for (const f of files) {
+      if (!validateMagicBytes(f.base64, f.mimeType)) {
+        return res.status(400).json({
+          error: `Invalid or corrupted file content for "${f.name || "uploaded file"}".`,
+        });
+      }
     }
 
     const totalBytes = files.reduce((s: number, f: any) => s + Math.ceil((f.base64.length * 3) / 4), 0);
@@ -434,6 +456,7 @@ router.post(
         extracted: result.extracted,
         matchedVendor: matches.matchedVendor,
         matchedItems: matches.matchedItems,
+        duplicateWarning: matches.duplicateWarning,
       });
     } catch (err: any) {
       return res.status(502).json({

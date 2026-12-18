@@ -1,9 +1,22 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Plus, CheckCircle, ArrowLeft, ScanLine, UserPlus, PackagePlus, X } from "lucide-react";
+import {
+  Plus,
+  CheckCircle,
+  ArrowLeft,
+  ScanLine,
+  UserPlus,
+  PackagePlus,
+  X,
+  ZoomIn,
+  ZoomOut,
+  RotateCw,
+  AlertTriangle,
+  Eye,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 import { formatDate, formatINR } from "@/lib/format";
-import { Button, Input, Select, Badge, DataTable, Card } from "@/components/ui";
+import { Button, Input, Select, Badge, DataTable, Card, Dialog } from "@/components/ui";
 import {
   ProductItemsTable,
   createEmptyProductRow,
@@ -40,9 +53,22 @@ export function PurchasesPage() {
   const [ocrContext, setOcrContext] = useState<OcrExtractionResult | null>(null);
   const [creatingVendor, setCreatingVendor] = useState(false);
   const [creatingItemIdx, setCreatingItemIdx] = useState<number | null>(null);
+  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"FORM" | "IMAGE">("FORM");
+  const [imgZoom, setImgZoom] = useState(1);
+  const [imgRot, setImgRot] = useState(0);
+  const [imgPage, setImgPage] = useState(0);
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState("");
+  const [viewAttachment, setViewAttachment] = useState<string | null>(null);
 
   const applyOcrResult = (res: OcrExtractionResult) => {
     setOcrContext(res);
+    setConfirmDuplicate(false);
+    setMobilePane("FORM");
+    setImgZoom(1);
+    setImgRot(0);
+    setImgPage(0);
+    setSaveSuccessMsg("");
     setError("");
     setPurchaseType("BILL");
     setVendorId(res.matchedVendor?.id || "");
@@ -235,6 +261,10 @@ export function PurchasesPage() {
       setError("Please select a Vendor.");
       return;
     }
+    if (ocrContext?.duplicateWarning && !confirmDuplicate) {
+      setError("Please confirm that you want to save this potential duplicate vendor bill.");
+      return;
+    }
     const validRows = computedRows.filter((r) => r.itemId && r.quantity > 0);
     if (validRows.length === 0) {
       setError("Please select at least one product item.");
@@ -243,7 +273,7 @@ export function PurchasesPage() {
     setError("");
     setSaving(true);
     try {
-      await api("/purchases", {
+      const createdRes = await api<{ purchase: any }>("/purchases", {
         method: "POST",
         body: JSON.stringify({
           purchaseType,
@@ -252,6 +282,8 @@ export function PurchasesPage() {
           dueDate: dueDate || null,
           notes: termsTitle || termsDetail ? `${termsTitle} ${termsDetail}`.trim() : null,
           paidAmount: Number(paidAmount),
+          source: ocrContext ? "OCR" : "MANUAL",
+          attachmentUrl: ocrContext?.previewImages?.[0] || null,
           items: validRows.map((r) => ({
             itemId: r.itemId,
             itemName: r.itemName,
@@ -265,11 +297,17 @@ export function PurchasesPage() {
           })),
         }),
       });
+      const wasOcr = Boolean(ocrContext);
       setView("LIST");
+      setOcrContext(null);
+      setConfirmDuplicate(false);
       setRows([createEmptyProductRow()]);
       setVendorBillNo("");
       setPaidAmount(0);
       setChargeValue(0);
+      setSaveSuccessMsg(
+        `Purchase ${createdRes.purchase?.purchaseNumber || ""} saved successfully${wasOcr ? " from bill image" : ""}.`
+      );
       await load();
     } catch (err: any) {
       setError(err.message || "Failed to save purchase");
@@ -293,7 +331,14 @@ export function PurchasesPage() {
       header: "Doc #",
       cell: ({ row }) => (
         <div>
-          <p className="font-semibold text-slate-900">{row.original.purchaseNumber}</p>
+          <div className="flex items-center gap-1.5">
+            <p className="font-semibold text-slate-900">{row.original.purchaseNumber}</p>
+            {row.original.source === "OCR" && (
+              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 border border-indigo-100">
+                OCR
+              </span>
+            )}
+          </div>
           <p className="text-[11px] text-slate-400">{row.original.purchaseType}</p>
         </div>
       ),
@@ -350,18 +395,49 @@ export function PurchasesPage() {
     {
       id: "actions",
       header: "Actions",
-      cell: ({ row }) =>
-        row.original.purchaseType === "PO" && (
-          <Button size="sm" variant="outline" onClick={() => handleReceivePO(row.original)}>
-            <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> Receive GRN
-          </Button>
-        ),
+      cell: ({ row }) => (
+        <div className="flex items-center gap-1.5">
+          {row.original.attachmentUrl && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setViewAttachment(row.original.attachmentUrl)}
+              title="View attached bill image"
+            >
+              <Eye className="h-3.5 w-3.5 text-indigo-600" />
+            </Button>
+          )}
+          {row.original.purchaseType === "PO" && (
+            <Button size="sm" variant="outline" onClick={() => handleReceivePO(row.original)}>
+              <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> Receive GRN
+            </Button>
+          )}
+        </div>
+      ),
     },
   ];
 
   if (view === "LIST") {
     return (
       <div className="space-y-4">
+        {saveSuccessMsg && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
+            <span className="font-medium">{saveSuccessMsg}</span>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => setOcrOpen(true)}>
+                <ScanLine className="h-3.5 w-3.5 text-indigo-600" /> Scan Another Bill
+              </Button>
+              <button
+                type="button"
+                onClick={() => setSaveSuccessMsg("")}
+                className="text-emerald-600 hover:text-emerald-900"
+                aria-label="Dismiss"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button variant="outline" onClick={() => setOcrOpen(true)}>
             <ScanLine className="h-4 w-4 text-indigo-600" /> Create from Image (OCR)
@@ -380,19 +456,174 @@ export function PurchasesPage() {
           open={ocrOpen}
           onClose={() => setOcrOpen(false)}
           onExtracted={applyOcrResult}
+          onOpenBlank={() => {
+            setOcrContext(null);
+            setPurchaseType("BILL");
+            setRows([createEmptyProductRow()]);
+            setView("CREATE");
+          }}
         />
+        <Dialog
+          open={Boolean(viewAttachment)}
+          onClose={() => setViewAttachment(null)}
+          title="Attached Vendor Bill"
+          maxWidth="max-w-2xl"
+        >
+          {viewAttachment && (
+            <div className="flex justify-center bg-slate-100 rounded-xl p-3">
+              <img src={viewAttachment} alt="Vendor Bill" className="max-h-[70vh] object-contain" />
+            </div>
+          )}
+        </Dialog>
       </div>
     );
   }
 
+  const previewImgs = ocrContext?.previewImages || [];
+  const extractedGrand = ocrContext?.extracted.totals.grandTotal;
+  const grandDiff =
+    extractedGrand != null ? Math.round((summary.grandTotal - extractedGrand) * 100) / 100 : 0;
+  const extractedTax =
+    ocrContext &&
+    (ocrContext.extracted.totals.cgst != null ||
+      ocrContext.extracted.totals.sgst != null ||
+      ocrContext.extracted.totals.igst != null)
+      ? Number(ocrContext.extracted.totals.cgst || 0) +
+        Number(ocrContext.extracted.totals.sgst || 0) +
+        Number(ocrContext.extracted.totals.igst || 0)
+      : null;
+  const taxDiff =
+    extractedTax != null ? Math.round((summary.totalTax - extractedTax) * 100) / 100 : 0;
+  const unmatchedCount = rows.filter((r) => !r.itemId).length;
+  const reviewCount =
+    (vendorId ? 0 : 1) +
+    (vendorBillNo ? 0 : 1) +
+    unmatchedCount +
+    (Math.abs(grandDiff) > 1 ? 1 : 0) +
+    (ocrContext?.duplicateWarning ? 1 : 0);
+
   return (
     <form onSubmit={handleCreate} className="space-y-4">
-      <div className="flex items-center justify-between">
-        <Button type="button" variant="outline" size="sm" onClick={() => setView("LIST")}>
-          <ArrowLeft className="h-4 w-4" /> Back to Purchases
-        </Button>
-        <h2 className="text-base font-bold text-slate-900">Create Purchase / GRN / PO</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (ocrContext && !window.confirm("Discard extracted changes and go back?")) return;
+              setOcrContext(null);
+              setView("LIST");
+            }}
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Purchases
+          </Button>
+          {ocrContext && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setOcrOpen(true)}>
+              <ScanLine className="h-3.5 w-3.5 text-indigo-600" /> Re-scan / Upload Another
+            </Button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {ocrContext && reviewCount > 0 && (
+            <Badge variant="warning">{reviewCount} fields need review</Badge>
+          )}
+          <h2 className="text-base font-bold text-slate-900">Create Purchase / GRN / PO</h2>
+        </div>
       </div>
+
+      {previewImgs.length > 0 && (
+        <div className="flex gap-2 lg:hidden">
+          <Button
+            type="button"
+            size="sm"
+            variant={mobilePane === "FORM" ? "primary" : "outline"}
+            onClick={() => setMobilePane("FORM")}
+          >
+            Purchase Form
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mobilePane === "IMAGE" ? "primary" : "outline"}
+            onClick={() => setMobilePane("IMAGE")}
+          >
+            Uploaded Bill Image
+          </Button>
+        </div>
+      )}
+
+      <div className={previewImgs.length > 0 ? "grid grid-cols-1 gap-4 lg:grid-cols-12" : ""}>
+        {previewImgs.length > 0 && (
+          <Card
+            className={`p-3 space-y-2 lg:col-span-5 lg:sticky lg:top-4 lg:self-start ${
+              mobilePane === "IMAGE" ? "block" : "hidden lg:block"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+              <span className="text-xs font-semibold text-slate-700">
+                Bill Image {previewImgs.length > 1 ? `(${imgPage + 1}/${previewImgs.length})` : ""}
+              </span>
+              <div className="flex items-center gap-1">
+                {previewImgs.length > 1 &&
+                  previewImgs.map((_, pIdx) => (
+                    <Button
+                      key={pIdx}
+                      type="button"
+                      size="sm"
+                      variant={imgPage === pIdx ? "primary" : "outline"}
+                      onClick={() => setImgPage(pIdx)}
+                    >
+                      P{pIdx + 1}
+                    </Button>
+                  ))}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setImgZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))}
+                  aria-label="Zoom out"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setImgZoom((z) => Math.min(2.4, +(z + 0.2).toFixed(1)))}
+                  aria-label="Zoom in"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setImgRot((r) => (r + 90) % 360)}
+                  aria-label="Rotate"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+            <div className="max-h-[70vh] overflow-auto rounded-lg bg-slate-900/5 p-2 flex items-center justify-center">
+              <img
+                src={previewImgs[imgPage]}
+                alt="Uploaded Vendor Bill"
+                className="transition-transform origin-center"
+                style={{ transform: `scale(${imgZoom}) rotate(${imgRot}deg)` }}
+              />
+            </div>
+          </Card>
+        )}
+
+        <div
+          className={`space-y-4 ${
+            previewImgs.length > 0
+              ? `lg:col-span-7 ${mobilePane === "FORM" ? "block" : "hidden lg:block"}`
+              : ""
+          }`}
+        >
 
       {ocrContext && (
         <Card className="border-indigo-200 bg-indigo-50/50 p-4 space-y-3 text-xs">
@@ -416,6 +647,45 @@ export function PurchasesPage() {
               <X className="h-4 w-4" />
             </button>
           </div>
+
+          {ocrContext.duplicateWarning && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                <span className="font-semibold">
+                  Possible Duplicate Bill: {ocrContext.duplicateWarning.reason}
+                </span>
+              </div>
+              <label className="flex items-center gap-1.5 font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={confirmDuplicate}
+                  onChange={(e) => setConfirmDuplicate(e.target.checked)}
+                />
+                Confirm save anyway
+              </label>
+            </div>
+          )}
+
+          {(Math.abs(grandDiff) > 1 || (extractedTax != null && Math.abs(taxDiff) > 1)) && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <div className="space-y-0.5">
+                {Math.abs(grandDiff) > 1 && (
+                  <p>
+                    <strong>Total Mismatch:</strong> Calculated {formatINR(summary.grandTotal)} vs Printed{" "}
+                    {formatINR(extractedGrand || 0)} (Difference: {formatINR(grandDiff)}). Please verify line items.
+                  </p>
+                )}
+                {extractedTax != null && Math.abs(taxDiff) > 1 && (
+                  <p>
+                    <strong>GST Mismatch:</strong> Calculated Tax {formatINR(summary.totalTax)} vs Extracted Tax{" "}
+                    {formatINR(extractedTax)} (Difference: {formatINR(taxDiff)}).
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2">
             <div>
@@ -635,7 +905,15 @@ export function PurchasesPage() {
           )}
 
           <div className="flex justify-end gap-2 pt-3">
-            <Button type="button" variant="outline" onClick={() => setView("LIST")}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                if (ocrContext && !window.confirm("Discard extracted changes?")) return;
+                setOcrContext(null);
+                setView("LIST");
+              }}
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>
@@ -644,6 +922,19 @@ export function PurchasesPage() {
           </div>
         </Card>
       </div>
+        </div>
+      </div>
+      <PurchaseOcrModal
+        open={ocrOpen}
+        onClose={() => setOcrOpen(false)}
+        onExtracted={applyOcrResult}
+        onOpenBlank={() => {
+          setOcrContext(null);
+          setPurchaseType("BILL");
+          setRows([createEmptyProductRow()]);
+          setView("CREATE");
+        }}
+      />
     </form>
   );
 }

@@ -72,6 +72,12 @@ export interface OcrExtractionResult {
     matchReason: string | null;
     confidence: "HIGH" | "MEDIUM" | "LOW" | "NONE";
   }>;
+  duplicateWarning?: {
+    purchaseId: string;
+    purchaseNumber: string;
+    reason: string;
+  } | null;
+  previewImages?: string[];
 }
 
 interface QueuedFile {
@@ -86,56 +92,104 @@ interface PurchaseOcrModalProps {
   open: boolean;
   onClose: () => void;
   onExtracted: (result: OcrExtractionResult) => void;
+  onOpenBlank?: () => void;
 }
 
 const ACCEPTED_EXT = /\.(jpe?g|png|webp|heic|heif|pdf)$/i;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+const MAX_DIM = 2000;
 
-async function fileToBase64WithRotation(qf: QueuedFile): Promise<{ base64: string; mimeType: string; name: string }> {
-  if (qf.isPdf || qf.rotation % 360 === 0) {
+async function fileToBase64WithRotation(
+  qf: QueuedFile
+): Promise<{ base64: string; mimeType: string; name: string; dataUrl: string }> {
+  if (qf.isPdf) {
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
       reader.onerror = reject;
       reader.readAsDataURL(qf.file);
     });
-    const base64 = dataUrl.split(",")[1] || "";
-    const mimeType = qf.isPdf
-      ? "application/pdf"
-      : qf.file.type || "image/jpeg";
-    return { base64, mimeType, name: qf.file.name };
+    return {
+      base64: dataUrl.split(",")[1] || "",
+      mimeType: "application/pdf",
+      name: qf.file.name,
+      dataUrl,
+    };
   }
 
-  // Rotate image using offscreen canvas
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const i = new Image();
-    i.onload = () => resolve(i);
-    i.onerror = reject;
-    i.src = qf.previewUrl;
-  });
+  // Load image, apply rotation & resize if > 2000px for fast reliable OCR
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = qf.previewUrl;
+    });
 
-  const rad = ((qf.rotation % 360) * Math.PI) / 180;
-  const swap = Math.abs(qf.rotation % 180) === 90;
-  const canvas = document.createElement("canvas");
-  canvas.width = swap ? img.height : img.width;
-  canvas.height = swap ? img.width : img.height;
-  const ctx = canvas.getContext("2d")!;
-  ctx.translate(canvas.width / 2, canvas.height / 2);
-  ctx.rotate(rad);
-  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+    const swap = Math.abs(qf.rotation % 180) === 90;
+    const rawW = swap ? img.height : img.width;
+    const rawH = swap ? img.width : img.height;
+    const scale = Math.min(1, MAX_DIM / Math.max(rawW, rawH));
 
-  const outMime = qf.file.type === "image/png" ? "image/png" : "image/jpeg";
-  const dataUrl = canvas.toDataURL(outMime, 0.92);
-  return {
-    base64: dataUrl.split(",")[1] || "",
-    mimeType: outMime,
-    name: qf.file.name,
-  };
+    if (scale === 1 && qf.rotation % 360 === 0 && qf.file.size < 1.5 * 1024 * 1024) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsDataURL(qf.file);
+      });
+      return {
+        base64: dataUrl.split(",")[1] || "",
+        mimeType: qf.file.type || "image/jpeg",
+        name: qf.file.name,
+        dataUrl,
+      };
+    }
+
+    const rad = ((qf.rotation % 360) * Math.PI) / 180;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(rawW * scale);
+    canvas.height = Math.round(rawH * scale);
+    const ctx = canvas.getContext("2d")!;
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(rad);
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, -img.width / 2, -img.height / 2);
+
+    const outMime = qf.file.type === "image/png" ? "image/png" : "image/jpeg";
+    const dataUrl = canvas.toDataURL(outMime, 0.88);
+    return {
+      base64: dataUrl.split(",")[1] || "",
+      mimeType: outMime,
+      name: qf.file.name,
+      dataUrl,
+    };
+  } catch {
+    // Fallback for HEIC or browser-unrenderable formats: send raw file bytes
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsDataURL(qf.file);
+    });
+    return {
+      base64: dataUrl.split(",")[1] || "",
+      mimeType: qf.file.type || "image/heic",
+      name: qf.file.name,
+      dataUrl,
+    };
+  }
 }
 
-export function PurchaseOcrModal({ open, onClose, onExtracted }: PurchaseOcrModalProps) {
+export function PurchaseOcrModal({
+  open,
+  onClose,
+  onExtracted,
+  onOpenBlank,
+}: PurchaseOcrModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [files, setFiles] = useState<QueuedFile[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -144,6 +198,8 @@ export function PurchaseOcrModal({ open, onClose, onExtracted }: PurchaseOcrModa
   const [error, setError] = useState("");
 
   const resetAndClose = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
     files.forEach((f) => URL.revokeObjectURL(f.previewUrl));
     setFiles([]);
     setActiveIdx(0);
@@ -209,11 +265,21 @@ export function PurchaseOcrModal({ open, onClose, onExtracted }: PurchaseOcrModa
     setLoading(true);
     setStatusText("Reading your bill...");
 
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
     try {
       const prepared = await Promise.all(files.map(fileToBase64WithRotation));
+      const previewImages = prepared
+        .filter((p) => p.mimeType.startsWith("image/"))
+        .map((p) => p.dataUrl);
+
       const res = await api<any>("/purchases/ocr-extract", {
         method: "POST",
-        body: JSON.stringify({ files: prepared }),
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          files: prepared.map(({ base64, mimeType, name }) => ({ base64, mimeType, name })),
+        }),
       });
 
       if (res.needsClientOcr) {
@@ -229,6 +295,7 @@ export function PurchaseOcrModal({ open, onClose, onExtracted }: PurchaseOcrModa
         let combinedText = "";
         try {
           for (let i = 0; i < prepared.length; i++) {
+            if (ctrl.signal.aborted) return;
             if (prepared[i].mimeType === "application/pdf") continue;
             setStatusText(`Reading page ${i + 1} of ${prepared.length}...`);
             const dataUri = `data:${prepared[i].mimeType};base64,${prepared[i].base64}`;
@@ -240,21 +307,25 @@ export function PurchaseOcrModal({ open, onClose, onExtracted }: PurchaseOcrModa
         }
 
         if (!combinedText.trim()) {
-          throw new Error("Could not read text from the image. Please upload a clearer, brighter photo.");
+          throw new Error(
+            "We couldn't read this clearly. You can open the blank form or try a clearer, brighter photo."
+          );
         }
 
         const parsedRes = await api<OcrExtractionResult>("/purchases/ocr-extract", {
           method: "POST",
+          signal: ctrl.signal,
           body: JSON.stringify({ files: [], fallbackText: combinedText }),
         });
-        onExtracted(parsedRes);
+        onExtracted({ ...parsedRes, previewImages });
         resetAndClose();
         return;
       }
 
-      onExtracted(res as OcrExtractionResult);
+      onExtracted({ ...(res as OcrExtractionResult), previewImages });
       resetAndClose();
     } catch (err: any) {
+      if (err?.name === "AbortError") return;
       setError(err?.message || "Failed to extract bill details. Please try again.");
     } finally {
       setLoading(false);
@@ -424,10 +495,27 @@ export function PurchaseOcrModal({ open, onClose, onExtracted }: PurchaseOcrModa
         )}
 
         {error && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-            {error}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            <span>{error}</span>
+            {onOpenBlank && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  resetAndClose();
+                  onOpenBlank();
+                }}
+              >
+                Open Blank Purchase Form
+              </Button>
+            )}
           </div>
         )}
+
+        <p className="text-[11px] text-slate-400">
+          Privacy notice: Uploaded bill images are processed securely on our server (via configured Vision AI or local OCR) solely to pre-fill your purchase form.
+        </p>
 
         <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
           <Button type="button" variant="outline" onClick={resetAndClose} disabled={loading}>
