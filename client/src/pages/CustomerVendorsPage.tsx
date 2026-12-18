@@ -2,14 +2,16 @@ import React, { useEffect, useState } from "react";
 import { Plus, BookOpen, Search, Edit2, Users, Truck, Trash2, Upload, Download, Printer } from "lucide-react";
 import { api, readApiCache } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
-import { exportToExcel } from "@/lib/export";
 import { exportPartiesToExcel } from "@/lib/partyExcel";
+import { exportLedgerAccountExcel, printLedgerAccount, type LedgerPartyInfo } from "@/lib/ledgerExport";
+import { useAuth } from "@/store/auth";
 import { Button, Input, Badge, Dialog, DataTable } from "@/components/ui";
 import { PartyFormModal } from "@/components/PartyFormModal";
 import { ImportPartiesModal } from "@/components/ImportPartiesModal";
 import type { ColumnDef } from "@tanstack/react-table";
 
 export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultSection?: "CUSTOMERS" | "VENDORS" }) {
+  const { shop } = useAuth();
   const [section, setSection] = useState<"CUSTOMERS" | "VENDORS">(defaultSection);
   const [custSubTab, setCustSubTab] = useState<"LIST" | "AGING">("LIST");
 
@@ -35,6 +37,7 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
     balanceLabel: string;
     balance: number;
     isPayable?: boolean;
+    party: LedgerPartyInfo;
     rows: any[];
   } | null>(null);
 
@@ -95,6 +98,14 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
       title: `Customer Ledger — ${res.customer.name}`,
       balanceLabel: "Closing Receivable Balance",
       balance: res.closingBalance,
+      party: {
+        name: res.customer.name,
+        gstin: res.customer.gstin || cust.gstin,
+        address: res.customer.address || cust.address,
+        city: res.customer.city || cust.city,
+        state: res.customer.state || cust.state,
+        phone: res.customer.phone || cust.phone,
+      },
       rows: res.ledger,
     });
   };
@@ -106,6 +117,14 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
       balanceLabel: "Closing Payable Balance",
       balance: res.closingPayable,
       isPayable: true,
+      party: {
+        name: res.vendor.name,
+        gstin: res.vendor.gstin || vendor.gstin,
+        address: res.vendor.address || vendor.address,
+        city: res.vendor.city || vendor.city,
+        state: res.vendor.state || vendor.state,
+        phone: res.vendor.phone || vendor.phone,
+      },
       rows: res.ledger,
     });
   };
@@ -510,24 +529,15 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => {
-                    const rows = ledgerData.rows.map((r: any) => ({
-                      Date: formatDate(r.date),
-                      Type: r.type,
-                      Ref: r.ref,
-                      [ledgerData.isPayable ? "Credit (Purchase)" : "Debit (Bill)"]:
-                        ledgerData.isPayable ? r.credit || 0 : r.debit || 0,
-                      [ledgerData.isPayable ? "Debit (Paid)" : "Credit (Paid)"]:
-                        ledgerData.isPayable ? r.debit || 0 : r.credit || 0,
-                      Balance: r.runningBalance,
-                      Notes: r.notes || "",
-                    }));
-                    exportToExcel(
-                      rows,
-                      `Ledger_${ledgerData.title.replace(/[^a-zA-Z0-9_-]+/g, "_")}_${new Date().toISOString().slice(0, 10)}`,
-                      "Ledger"
-                    );
-                  }}
+                  onClick={() =>
+                    exportLedgerAccountExcel({
+                      shop,
+                      party: ledgerData.party,
+                      rows: ledgerData.rows,
+                      closingBalance: ledgerData.balance,
+                      isPayable: ledgerData.isPayable,
+                    })
+                  }
                 >
                   <Download className="h-3.5 w-3.5 text-emerald-600" /> Export in Excel
                 </Button>
@@ -535,96 +545,15 @@ export function CustomerVendorsPage({ defaultSection = "CUSTOMERS" }: { defaultS
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => {
-                    const w = window.open("", "_blank", "width=900,height=720");
-                    if (!w) return;
-                    const esc = (v: unknown) =>
-                      String(v ?? "")
-                        .replace(/&/g, "&amp;")
-                        .replace(/</g, "&lt;")
-                        .replace(/>/g, "&gt;");
-                    const col1Label = ledgerData.isPayable ? "Credit (Purchase)" : "Debit (Bill)";
-                    const col2Label = ledgerData.isPayable ? "Debit (Paid)" : "Credit (Paid)";
-                    const rowsHtml = ledgerData.rows
-                      .map((r: any) => {
-                        const c1 = ledgerData.isPayable
-                          ? r.credit
-                            ? formatINR(r.credit)
-                            : "-"
-                          : r.debit
-                            ? formatINR(r.debit)
-                            : "-";
-                        const c2 = ledgerData.isPayable
-                          ? r.debit
-                            ? formatINR(r.debit)
-                            : "-"
-                          : r.credit
-                            ? formatINR(r.credit)
-                            : "-";
-                        return `<tr>
-                          <td>${esc(formatDate(r.date))}</td>
-                          <td>${esc(r.type)}</td>
-                          <td><strong>${esc(r.ref)}</strong></td>
-                          <td class="num">${esc(c1)}</td>
-                          <td class="num paid">${esc(c2)}</td>
-                          <td class="num"><strong>${esc(formatINR(r.runningBalance))}</strong></td>
-                          <td>${esc(r.notes || "-")}</td>
-                        </tr>`;
-                      })
-                      .join("");
-                    w.document.write(`<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>${esc(ledgerData.title)}</title>
-  <style>
-    @page { size: A4 portrait; margin: 12mm; }
-    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 12px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 12px; }
-    .header h1 { margin: 0; font-size: 18px; }
-    .meta { font-size: 11px; color: #475569; margin-top: 4px; }
-    .summary { display: flex; justify-content: space-between; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-    th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; color: #334155; }
-    td.num, th.num { text-align: right; }
-    td.paid { color: #047857; }
-    @media print { body { padding: 0; } }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      <h1>${esc(ledgerData.title)}</h1>
-      <div class="meta">Printed on: ${esc(formatDate(new Date().toISOString()))}</div>
-    </div>
-    <div class="meta">Total Entries: ${ledgerData.rows.length}</div>
-  </div>
-  <div class="summary">
-    <span>${esc(ledgerData.balanceLabel)}:</span>
-    <strong>${esc(formatINR(ledgerData.balance))}</strong>
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th>Date</th>
-        <th>Type</th>
-        <th>Reference</th>
-        <th class="num">${esc(col1Label)}</th>
-        <th class="num">${esc(col2Label)}</th>
-        <th class="num">Balance</th>
-        <th>Notes</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rowsHtml || '<tr><td colspan="7" style="text-align:center;color:#64748b;">No ledger entries found.</td></tr>'}
-    </tbody>
-  </table>
-  <script>window.onload = function() { window.print(); };</script>
-</body>
-</html>`);
-                    w.document.close();
-                  }}
+                  onClick={() =>
+                    printLedgerAccount({
+                      shop,
+                      party: ledgerData.party,
+                      rows: ledgerData.rows,
+                      closingBalance: ledgerData.balance,
+                      isPayable: ledgerData.isPayable,
+                    })
+                  }
                 >
                   <Printer className="h-3.5 w-3.5" /> Print
                 </Button>
