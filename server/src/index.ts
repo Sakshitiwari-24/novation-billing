@@ -16,6 +16,7 @@ import purchaseRoutes from "./routes/purchase.routes";
 import accountsRoutes from "./routes/accounts.routes";
 import reportsRoutes from "./routes/reports.routes";
 import platformAdminRoutes from "./routes/platformAdmin.routes";
+import { runDailySubscriptionLifecycleJob } from "./lib/subscription";
 
 export const app = express();
 
@@ -75,6 +76,17 @@ app.use("/api/accounts", accountsRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/platform-admin", platformAdminRoutes);
 
+app.post("/api/cron/daily-lifecycle", async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  const auth = req.headers.authorization;
+  if (secret && auth !== `Bearer ${secret}`) {
+    res.status(401).json({ error: "Unauthorized cron trigger" });
+    return;
+  }
+  const summary = await runDailySubscriptionLifecycleJob("vercel-cron@system");
+  res.json(summary);
+});
+
 if (process.env.VERCEL !== "1") {
   const clientDistDir = path.resolve(__dirname, "../../client/dist");
   const indexHtml = path.join(clientDistDir, "index.html");
@@ -99,5 +111,13 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 if (require.main === module) {
   app.listen(env.port, () => {
     console.log(`NovationBilling API running on http://localhost:${env.port}`);
+    if (process.env.VERCEL !== "1") {
+      // Run daily subscription lifecycle check every 24h in persistent Node deployments
+      setInterval(() => {
+        runDailySubscriptionLifecycleJob("scheduler@node").catch((e) =>
+          console.error("Daily lifecycle job error:", e)
+        );
+      }, 24 * 60 * 60 * 1000);
+    }
   });
 }

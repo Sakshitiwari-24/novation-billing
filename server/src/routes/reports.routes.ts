@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../middleware/auth";
+import { enforceSubscriptionAccess, requirePlanFeature } from "../middleware/subscription";
 import { round2 } from "../lib/gst";
 
 const router = Router();
+router.use(requireAuth, enforceSubscriptionAccess);
 
 function dateRange(from?: unknown, to?: unknown) {
   if (!from && !to) return undefined;

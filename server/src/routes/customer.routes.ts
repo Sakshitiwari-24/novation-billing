@@ -2,11 +2,13 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth, requireRoles } from "../middleware/auth";
+import { checkPlanLimit, enforceSubscriptionAccess } from "../middleware/subscription";
 import { validateBody } from "../middleware/validate";
 import { logAudit } from "../lib/audit";
 import { isValidGSTIN } from "../lib/gst";
 
 const router = Router();
+router.use(requireAuth, enforceSubscriptionAccess);
 
 const customerSchema = z.object({
   name: z.string().min(2),
@@ -75,6 +77,7 @@ router.post(
   "/",
   requireAuth,
   requireRoles("ADMIN", "MANAGER", "CASHIER"),
+  checkPlanLimit("customers"),
   validateBody(customerSchema),
   async (req, res) => {
     const data = req.body;

@@ -21,9 +21,12 @@ import {
   Landmark,
   Banknote,
   Receipt,
+  Bell,
+  AlertTriangle,
 } from "lucide-react";
+import { api } from "@/lib/api";
 import { useAuth, UserRole } from "@/store/auth";
-import { cn, Badge } from "@/components/ui";
+import { cn, Badge, Button, Dialog, PasswordInput } from "@/components/ui";
 
 interface NavItem {
   to: string;
@@ -48,14 +51,54 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/deposits", label: "Deposit List", icon: Landmark, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "ACCOUNTANT"] },
   { to: "/reports", label: "Reports & GST", icon: BarChart3, group: "Finance & Reports", roles: ["ADMIN", "MANAGER", "ACCOUNTANT", "AUDITOR"] },
   { to: "/settings", label: "Organization Settings", icon: Settings, group: "Administration", roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT", "AUDITOR"] },
-  { to: "/admin", label: "Admin Panel", icon: ShieldCheck, group: "Platform", roles: ["SUPER_ADMIN"] },
+  { to: "/superadmin", label: "Super Admin Panel", icon: ShieldCheck, group: "Platform", roles: ["SUPER_ADMIN"] },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, shop, logout } = useAuth();
+  const { user, shop, subscription, logout, exitSupportSession, refreshMe } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
+  const [pwErr, setPwErr] = useState("");
+  const [pwSaving, setPwSaving] = useState(false);
+
+  React.useEffect(() => {
+    if (!user || user.role === "SUPER_ADMIN") return;
+    api<{ notifications: any[] }>("/auth/notifications")
+      .then((res) => setNotifications(res.notifications || []))
+      .catch(() => {});
+  }, [user?.id, user?.organizationId]);
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  const handleForcedPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwErr("");
+    if (pwForm.newPassword !== pwForm.confirmPassword) {
+      setPwErr("New password and confirm password do not match.");
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await api("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: pwForm.currentPassword,
+          newPassword: pwForm.newPassword,
+        }),
+      });
+      await refreshMe();
+      setPwForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+    } catch (err: any) {
+      setPwErr(err?.message || "Failed to update password");
+    } finally {
+      setPwSaving(false);
+    }
+  };
 
   const visibleNav = NAV_ITEMS.filter(
     (item) => user && (user.role === "SUPER_ADMIN" || item.roles.includes(user.role))
@@ -198,6 +241,62 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            {user?.role !== "SUPER_ADMIN" && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((v) => !v)}
+                  className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  title="Notifications"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-[10px] font-bold text-white">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl z-50">
+                    <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
+                      <span className="text-xs font-bold text-slate-800">Notifications</span>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-[11px] text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <div className="max-h-64 space-y-2 overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-slate-400">No notifications</p>
+                      ) : (
+                        notifications.map((n) => (
+                          <div
+                            key={n.id}
+                            onClick={async () => {
+                              if (!n.isRead) {
+                                await api(`/auth/notifications/${n.id}/read`, { method: "POST" }).catch(() => {});
+                                setNotifications((prev) =>
+                                  prev.map((x) => (x.id === n.id ? { ...x, isRead: true } : x))
+                                );
+                              }
+                            }}
+                            className={`rounded-xl border p-2.5 text-xs cursor-pointer ${
+                              n.isRead ? "border-slate-100 bg-slate-50/50" : "border-indigo-200 bg-indigo-50/50"
+                            }`}
+                          >
+                            <p className="font-semibold text-slate-800">{n.title}</p>
+                            <p className="mt-0.5 text-slate-600">{n.message}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {shop?.gstin && (
               <span className="hidden md:inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-600">
                 GSTIN: {shop.gstin}
@@ -227,8 +326,105 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
+        {user?.isSupportSession && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-600 px-4 py-2 text-xs font-semibold text-white no-print">
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4" />
+              Support session by Super Admin (Read-Only Mode) — Viewing {shop?.name}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                await exitSupportSession();
+                navigate("/superadmin");
+              }}
+              className="rounded-lg bg-white px-3 py-1 text-xs font-bold text-amber-700 hover:bg-amber-50 cursor-pointer"
+            >
+              Exit Support Session
+            </button>
+          </div>
+        )}
+
+        {subscription && subscription.isReadOnly && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-600 px-4 py-2 text-xs font-semibold text-white no-print">
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4" />
+              Subscription Expired — Your account is in READ-ONLY mode. You can view and export data, but creating or editing records is disabled. Contact support to renew.
+            </span>
+          </div>
+        )}
+
+        {subscription && !subscription.isReadOnly && subscription.status === "GRACE" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-500 px-4 py-2 text-xs font-semibold text-white no-print">
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4" />
+              Grace Period Active — Your {subscription.planName} plan expired. Renew before{" "}
+              {new Date(subscription.graceEndDate).toLocaleDateString("en-IN")} to avoid read-only lock.
+            </span>
+          </div>
+        )}
+
+        {subscription &&
+          !subscription.isReadOnly &&
+          subscription.status !== "GRACE" &&
+          subscription.daysRemaining >= 0 &&
+          subscription.daysRemaining <= 15 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white no-print">
+              <span>
+                Your {subscription.planName} plan expires in{" "}
+                <strong>{subscription.daysRemaining}</strong> day
+                {subscription.daysRemaining === 1 ? "" : "s"}. Please renew to avoid interruption.
+              </span>
+            </div>
+          )}
+
         <main className="flex-1 p-4 lg:p-6">{children}</main>
       </div>
+
+      {/* Forced Password Change on First Login */}
+      <Dialog
+        open={Boolean(user?.mustChangePassword && !user?.isSupportSession)}
+        onClose={() => {}}
+        title="Change Temporary Password Required"
+      >
+        <form onSubmit={handleForcedPasswordChange} className="space-y-3 text-xs">
+          <p className="text-slate-600">
+            For security, you must change your temporary password before continuing.
+          </p>
+          {pwErr && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
+              {pwErr}
+            </div>
+          )}
+          <div>
+            <label className="mb-1 block font-medium">Current Temporary Password *</label>
+            <PasswordInput
+              value={pwForm.currentPassword}
+              onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-medium">New Password (min 8 chars, upper, lower, number/symbol) *</label>
+            <PasswordInput
+              value={pwForm.newPassword}
+              onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })}
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-medium">Confirm New Password *</label>
+            <PasswordInput
+              value={pwForm.confirmPassword}
+              onChange={(e) => setPwForm({ ...pwForm, confirmPassword: e.target.value })}
+              required
+            />
+          </div>
+          <Button type="submit" className="w-full" disabled={pwSaving}>
+            {pwSaving ? "Updating..." : "Update Password"}
+          </Button>
+        </form>
+      </Dialog>
     </div>
   );
 }

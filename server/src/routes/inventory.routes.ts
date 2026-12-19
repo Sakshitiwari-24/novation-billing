@@ -2,10 +2,12 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth, requireRoles } from "../middleware/auth";
+import { checkPlanLimit, enforceSubscriptionAccess, requirePlanFeature } from "../middleware/subscription";
 import { validateBody } from "../middleware/validate";
 import { logAudit } from "../lib/audit";
 
 const router = Router();
+router.use(requireAuth, enforceSubscriptionAccess);
 
 // Categories
 router.get("/categories", requireAuth, async (req, res) => {
@@ -157,6 +159,7 @@ router.post(
   "/items",
   requireAuth,
   requireRoles("ADMIN", "MANAGER", "INVENTORY_MANAGER"),
+  checkPlanLimit("products"),
   validateBody(itemSchema),
   async (req, res) => {
     const { variants, units, ...rest } = req.body;

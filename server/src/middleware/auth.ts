@@ -19,6 +19,9 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   tokenVersion: number;
+  isSupportSession?: boolean;
+  isSupportReadOnly?: boolean;
+  supportActorEmail?: string;
 }
 
 declare global {
@@ -46,14 +49,28 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       res.status(401).json({ error: "Session revoked or expired. Please sign in again." });
       return;
     }
-    req.user = {
-      id: payload.id,
-      organizationId: dbUser.organizationId,
-      name: payload.name,
-      email: payload.email,
-      role: dbUser.role as UserRole,
-      tokenVersion: dbUser.tokenVersion,
-    };
+    if (payload.isSupportSession && dbUser.role === "SUPER_ADMIN") {
+      req.user = {
+        id: payload.id,
+        organizationId: payload.organizationId,
+        name: payload.name,
+        email: payload.email,
+        role: "ADMIN",
+        tokenVersion: dbUser.tokenVersion,
+        isSupportSession: true,
+        isSupportReadOnly: payload.isSupportReadOnly ?? true,
+        supportActorEmail: payload.supportActorEmail || payload.email,
+      };
+    } else {
+      req.user = {
+        id: payload.id,
+        organizationId: dbUser.organizationId,
+        name: payload.name,
+        email: payload.email,
+        role: dbUser.role as UserRole,
+        tokenVersion: dbUser.tokenVersion,
+      };
+    }
     next();
   } catch {
     res.status(401).json({ error: "Invalid or expired access token" });

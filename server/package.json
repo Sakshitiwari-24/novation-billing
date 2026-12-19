@@ -10,7 +10,10 @@
     "prisma:push": "prisma db push",
     "vercel:prep": "node -e \"const fs=require('fs'),p='prisma/schema.prisma';fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('provider = \\\"sqlite\\\"','provider = \\\"postgresql\\\"'));\" && prisma generate && prisma db push --skip-generate",
     "prisma:seed": "tsx prisma/seed.ts",
-    "test": "tsx --test src/tests/api.test.ts"
+    "seed:superadmin": "tsx src/scripts/seedSuperAdmin.ts",
+    "cron:lifecycle": "tsx src/scripts/runLifecycleJob.ts",
+    "test": "tsx --test src/tests/api.test.ts",
+    "test:saas": "tsx --test src/tests/saas.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.5.0",

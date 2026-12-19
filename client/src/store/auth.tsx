@@ -16,6 +16,39 @@ export interface AuthUser {
   name: string;
   email: string;
   role: UserRole;
+  mustChangePassword?: boolean;
+  isSupportSession?: boolean;
+  isSupportReadOnly?: boolean;
+}
+
+export interface EffectiveSubscription {
+  organizationId: string;
+  organizationName: string;
+  status: string;
+  suspendedReason?: string | null;
+  planId: string;
+  planName: string;
+  expiryDate: string;
+  effectiveExpiryDate: string;
+  graceEndDate: string;
+  graceDays: number;
+  daysRemaining: number;
+  isReadOnly: boolean;
+  isBlocked: boolean;
+  limits: {
+    maxUsers: number;
+    maxInvoicesPerMonth: number;
+    maxProducts: number;
+    maxCustomers: number;
+  };
+  features: {
+    multiBranch: boolean;
+    ocrImport: boolean;
+    gstinFetch: boolean;
+    excelImportExport: boolean;
+    reports: boolean;
+    apiAccess: boolean;
+  };
 }
 
 export interface ShopProfile {
@@ -53,11 +86,15 @@ export interface ShopProfile {
 interface AuthContextValue {
   user: AuthUser | null;
   shop: ShopProfile | null;
+  subscription: EffectiveSubscription | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
   registerFirm: (payload: Record<string, string>) => Promise<void>;
   logout: () => Promise<void>;
   refreshShop: () => Promise<void>;
+  refreshMe: () => Promise<void>;
+  startSupportSession: (supportToken: string) => Promise<void>;
+  exitSupportSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -78,6 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const [user, setUser] = useState<AuthUser | null>(cachedUser);
   const [shop, setShop] = useState<ShopProfile | null>(cachedShop);
+  const [subscription, setSubscription] = useState<EffectiveSubscription | null>(null);
   const [loading, setLoading] = useState(hasToken && !cachedUser);
 
   const refreshShop = async () => {
@@ -90,20 +128,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const refreshMe = async () => {
+    const me = await api<{ user: AuthUser; subscription: EffectiveSubscription | null }>("/auth/me");
+    setUser(me.user);
+    setSubscription(me.subscription || null);
+    localStorage.setItem("nb_user_cache", JSON.stringify(me.user));
+  };
+
   useEffect(() => {
     const init = async () => {
       if (getAccessToken()) {
         try {
-          const [me] = await Promise.all([
-            api<{ user: AuthUser }>("/auth/me"),
-            refreshShop(),
-          ]);
-          setUser(me.user);
-          localStorage.setItem("nb_user_cache", JSON.stringify(me.user));
+          await Promise.all([refreshMe(), refreshShop()]);
         } catch {
           clearTokens();
           setUser(null);
           setShop(null);
+          setSubscription(null);
         }
       }
       setLoading(false);
@@ -111,19 +152,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     init();
   }, []);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string, totpCode?: string) => {
     const data = await api<{
       accessToken: string;
       refreshToken: string;
       user: AuthUser;
+      subscription?: EffectiveSubscription | null;
     }>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, ...(totpCode ? { totpCode } : {}) }),
     });
     setTokens(data.accessToken, data.refreshToken);
     setUser(data.user);
+    setSubscription(data.subscription || null);
     localStorage.setItem("nb_user_cache", JSON.stringify(data.user));
     refreshShop();
+  };
+
+  const startSupportSession = async (supportToken: string) => {
+    const currentAccess = getAccessToken();
+    const currentRefresh = localStorage.getItem("nb_refresh_token") || "";
+    if (currentAccess) {
+      sessionStorage.setItem("nb_super_access", currentAccess);
+      sessionStorage.setItem("nb_super_refresh", currentRefresh);
+    }
+    setTokens(supportToken, currentRefresh);
+    await Promise.all([refreshMe(), refreshShop()]);
+  };
+
+  const exitSupportSession = async () => {
+    const superAccess = sessionStorage.getItem("nb_super_access");
+    const superRefresh = sessionStorage.getItem("nb_super_refresh") || "";
+    sessionStorage.removeItem("nb_super_access");
+    sessionStorage.removeItem("nb_super_refresh");
+    if (superAccess) {
+      setTokens(superAccess, superRefresh);
+      await Promise.all([refreshMe(), refreshShop()]);
+    }
   };
 
   const registerFirm = async (payload: Record<string, string>) => {
@@ -155,7 +220,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, shop, loading, login, registerFirm, logout, refreshShop }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        shop,
+        subscription,
+        loading,
+        login,
+        registerFirm,
+        logout,
+        refreshShop,
+        refreshMe,
+        startSupportSession,
+        exitSupportSession,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

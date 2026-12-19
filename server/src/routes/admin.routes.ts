@@ -3,11 +3,13 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth, requireRoles } from "../middleware/auth";
+import { checkPlanLimit, enforceSubscriptionAccess } from "../middleware/subscription";
 import { validateBody } from "../middleware/validate";
 import { logAudit } from "../lib/audit";
 import { isValidGSTIN, verifyGSTINChecksum } from "../lib/gst";
 
 const router = Router();
+router.use(requireAuth, enforceSubscriptionAccess);
 
 // Public/Authenticated Shop Profile read
 router.get("/shop", requireAuth, async (req, res) => {
@@ -108,6 +110,7 @@ router.post(
   "/users",
   requireAuth,
   requireRoles("ADMIN"),
+  checkPlanLimit("users"),
   validateBody(createUserSchema),
   async (req, res) => {
     const { name, email, password, role } = req.body;

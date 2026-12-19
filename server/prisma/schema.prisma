@@ -36,10 +36,23 @@ model ShopProfile {
   creditNotePrefix String   @default("CN")
   purchasePrefix   String   @default("PUR")
   poPrefix         String   @default("PO")
-  debitNotePrefix  String   @default("DN")
-  receiptPrefix    String   @default("RCP")
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  debitNotePrefix           String                @default("DN")
+  receiptPrefix             String                @default("RCP")
+  ownerName                 String?
+  status                    String                @default("ACTIVE") // TRIAL | ACTIVE | GRACE | EXPIRED | SUSPENDED | BLOCKED | ARCHIVED
+  suspendedReason           String?
+  notes                     String?
+  supportAccessEnabled      Boolean               @default(true)
+  customMaxUsers            Int?
+  customMaxInvoicesPerMonth Int?
+  customMaxProducts         Int?
+  customMaxCustomers        Int?
+  customExtraDays           Int                   @default(0)
+  createdAt                 DateTime              @default(now())
+  updatedAt                 DateTime              @updatedAt
+  subscription              Subscription?
+  subscriptionPayments      SubscriptionPayment[]
+  notifications             ClientNotification[]
 }
 
 model User {
@@ -55,7 +68,10 @@ model User {
   lockedUntil         DateTime?
   resetToken          String?
   resetTokenExp       DateTime?
-  createdAt      DateTime        @default(now())
+  mustChangePassword  Boolean         @default(false)
+  totpSecret          String?
+  totpEnabled         Boolean         @default(false)
+  createdAt           DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   auditLogs      AuditLog[]
   invoices       Invoice[]
@@ -538,5 +554,104 @@ model AccountDeposit {
   createdAt         DateTime @default(now())
 
   @@index([organizationId, depositDate])
+}
+
+model Plan {
+  id                    String         @id @default(cuid())
+  name                  String         @unique
+  description           String?
+  price                 Float          @default(0)
+  billingCycle          String         @default("MONTHLY") // MONTHLY | QUARTERLY | YEARLY | CUSTOM
+  durationDays          Int            @default(30)
+  trialDays             Int            @default(14)
+  isActive              Boolean        @default(true)
+  isDefaultUnlimited    Boolean        @default(false)
+  maxUsers              Int            @default(5) // -1 = unlimited
+  maxInvoicesPerMonth   Int            @default(500) // -1 = unlimited
+  maxProducts           Int            @default(1000) // -1 = unlimited
+  maxCustomers          Int            @default(500) // -1 = unlimited
+  featMultiBranch       Boolean        @default(false)
+  featOcrImport         Boolean        @default(true)
+  featGstinFetch        Boolean        @default(true)
+  featExcelImportExport Boolean        @default(true)
+  featReports           Boolean        @default(true)
+  featApiAccess         Boolean        @default(false)
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+  subscriptions         Subscription[]
+}
+
+model Subscription {
+  id             String      @id @default(cuid())
+  organizationId String      @unique
+  organization   ShopProfile @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  planId         String
+  plan           Plan        @relation(fields: [planId], references: [id])
+  status         String      @default("ACTIVE") // TRIAL | ACTIVE | GRACE | EXPIRED | SUSPENDED | BLOCKED | ARCHIVED
+  startDate      DateTime    @default(now())
+  expiryDate     DateTime
+  graceDays      Int         @default(7)
+  autoRenew      Boolean     @default(false)
+  notes          String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([status])
+  @@index([expiryDate])
+}
+
+model SubscriptionPayment {
+  id             String      @id @default(cuid())
+  receiptNumber  String      @unique
+  idempotencyKey String?     @unique
+  organizationId String
+  organization   ShopProfile @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  planId         String?
+  planName       String
+  amount         Float
+  paymentDate    DateTime    @default(now())
+  mode           String      @default("UPI") // UPI | BANK | CASH | CHEQUE | ONLINE
+  referenceNo    String?
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  proofUrl       String?
+  notes          String?
+  provider       String      @default("MANUAL")
+  createdById    String?
+  createdAt      DateTime    @default(now())
+
+  @@index([organizationId, paymentDate])
+}
+
+model SuperAdminAuditLog {
+  id            String   @id @default(cuid())
+  actorId       String
+  actorEmail    String
+  action        String
+  targetOrgId   String?
+  targetOrgName String?
+  beforeJson    String?
+  afterJson     String?
+  ipAddress     String?
+  userAgent     String?
+  createdAt     DateTime @default(now())
+
+  @@index([targetOrgId, createdAt])
+  @@index([createdAt])
+}
+
+model ClientNotification {
+  id             String      @id @default(cuid())
+  organizationId String
+  organization   ShopProfile @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  type           String      @default("INFO") // EXPIRY_WARNING | EXPIRED | SUSPENDED | REMINDER | INFO
+  channel        String      @default("IN_APP") // IN_APP | EMAIL | WHATSAPP
+  title          String
+  message        String
+  isRead         Boolean     @default(false)
+  sentById       String?
+  createdAt      DateTime    @default(now())
+
+  @@index([organizationId, isRead])
 }
 

@@ -9,6 +9,11 @@ import { requireAuth, UserRole } from "../middleware/auth";
 import { validateBody } from "../middleware/validate";
 import { logAudit } from "../lib/audit";
 import { isValidGSTIN } from "../lib/gst";
+import {
+  ensureDefaultPlans,
+  getEffectiveOrgSubscription,
+  verifyTotpCode,
+} from "../lib/subscription";
 
 const router = Router();
 
@@ -22,6 +27,7 @@ const strongPassword = z
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(4),
+  totpCode: z.string().optional(),
 });
 
 function signTokens(user: {
@@ -84,6 +90,8 @@ router.post("/register-firm", validateBody(registerFirmSchema), async (req, res)
     const shop = await tx.shopProfile.create({
       data: {
         name: body.firmName,
+        ownerName: body.adminName,
+        status: "TRIAL",
         gstin: body.gstin.toUpperCase(),
         phone: body.phone,
         email: body.firmEmail || body.adminEmail,
@@ -125,6 +133,25 @@ router.post("/register-firm", validateBody(registerFirmSchema), async (req, res)
     return { shop, user };
   });
 
+  // Assign default 14-day Trial subscription on Starter plan
+  await ensureDefaultPlans();
+  const starterPlan =
+    (await prisma.plan.findFirst({ where: { name: "Starter", isActive: true } })) ||
+    (await prisma.plan.findFirst({ where: { isActive: true } }));
+  if (starterPlan) {
+    const trialDays = starterPlan.trialDays || 14;
+    await prisma.subscription.create({
+      data: {
+        organizationId: result.shop.id,
+        planId: starterPlan.id,
+        status: "TRIAL",
+        startDate: new Date(),
+        expiryDate: new Date(Date.now() + trialDays * 86400_000),
+        graceDays: 7,
+      },
+    });
+  }
+
   const tokens = signTokens(result.user);
   await logAudit({
     organizationId: result.shop.id,
@@ -151,7 +178,7 @@ router.post("/register-firm", validateBody(registerFirmSchema), async (req, res)
 });
 
 router.post("/login", validateBody(loginSchema), async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password, totpCode } = req.body;
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user || !user.isActive) {
     res.status(401).json({ error: "Invalid credentials or account disabled" });
@@ -190,6 +217,35 @@ router.post("/login", validateBody(loginSchema), async (req, res) => {
     return;
   }
 
+  if (user.role === "SUPER_ADMIN" && user.totpEnabled && user.totpSecret) {
+    if (!totpCode) {
+      res.status(401).json({
+        requires2FA: true,
+        error: "Two-factor authenticator code is required for Super Admin login.",
+      });
+      return;
+    }
+    if (!verifyTotpCode(user.totpSecret, totpCode)) {
+      res.status(401).json({
+        requires2FA: true,
+        error: "Invalid 2FA authenticator code.",
+      });
+      return;
+    }
+  }
+
+  let subscription = null;
+  if (user.role !== "SUPER_ADMIN") {
+    subscription = await getEffectiveOrgSubscription(user.organizationId);
+    if (subscription?.isBlocked) {
+      res.status(403).json({
+        error: `Your organization account is ${subscription.status.toLowerCase()}.${subscription.suspendedReason ? ` Reason: ${subscription.suspendedReason}.` : ""} Please contact support.`,
+        code: "ORGANIZATION_BLOCKED",
+      });
+      return;
+    }
+  }
+
   const updatedUser = await prisma.user.update({
     where: { id: user.id },
     data: { failedLoginAttempts: 0, lockedUntil: null },
@@ -214,7 +270,9 @@ router.post("/login", validateBody(loginSchema), async (req, res) => {
       name: updatedUser.name,
       email: updatedUser.email,
       role: updatedUser.role,
+      mustChangePassword: updatedUser.mustChangePassword,
     },
+    subscription,
   });
 });
 
@@ -270,9 +328,59 @@ router.post("/logout", requireAuth, async (req, res) => {
 router.get("/me", requireAuth, async (req, res) => {
   const user = await prisma.user.findUnique({
     where: { id: req.user!.id },
-    select: { id: true, organizationId: true, name: true, email: true, role: true, isActive: true },
+    select: {
+      id: true,
+      organizationId: true,
+      name: true,
+      email: true,
+      role: true,
+      isActive: true,
+      mustChangePassword: true,
+    },
   });
-  res.json({ user });
+  const subscription =
+    req.user!.role !== "SUPER_ADMIN" || req.user!.isSupportSession
+      ? await getEffectiveOrgSubscription(req.user!.organizationId)
+      : null;
+  res.json({
+    user: user
+      ? {
+          ...user,
+          organizationId: req.user!.organizationId,
+          role: req.user!.role,
+          isSupportSession: req.user!.isSupportSession || false,
+          isSupportReadOnly: req.user!.isSupportReadOnly || false,
+        }
+      : null,
+    subscription,
+  });
+});
+
+router.get("/subscription", requireAuth, async (req, res) => {
+  if (req.user!.role === "SUPER_ADMIN" && !req.user!.isSupportSession) {
+    res.json({ subscription: null });
+    return;
+  }
+  const subscription = await getEffectiveOrgSubscription(req.user!.organizationId);
+  res.json({ subscription });
+});
+
+router.get("/notifications", requireAuth, async (req, res) => {
+  const notifications = await prisma.clientNotification.findMany({
+    where: { organizationId: req.user!.organizationId },
+    orderBy: { createdAt: "desc" },
+    take: 25,
+  });
+  res.json({ notifications });
+});
+
+router.post("/notifications/:id/read", requireAuth, async (req, res) => {
+  const id = String(req.params.id);
+  await prisma.clientNotification.updateMany({
+    where: { id, organizationId: req.user!.organizationId },
+    data: { isRead: true },
+  });
+  res.json({ ok: true });
 });
 
 const changePasswordSchema = z.object({
@@ -299,7 +407,7 @@ router.post(
     const passwordHash = await bcrypt.hash(newPassword, 12);
     await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash, tokenVersion: { increment: 1 } },
+      data: { passwordHash, mustChangePassword: false, tokenVersion: { increment: 1 } },
     });
     await logAudit({
       organizationId: user.organizationId,

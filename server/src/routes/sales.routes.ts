@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth, requireRoles } from "../middleware/auth";
+import { checkPlanLimit, enforceSubscriptionAccess } from "../middleware/subscription";
 import { validateBody } from "../middleware/validate";
 import { logAudit } from "../lib/audit";
 import { cleanPrefix, nextDocumentNumber, peekNextDocumentNumber, syncSequenceAtLeast } from "../lib/numbering";
@@ -9,6 +10,7 @@ import { computeTaxLine, isValidGSTIN, round2 } from "../lib/gst";
 import { withRetry } from "../lib/retry";
 
 const router = Router();
+router.use(requireAuth, enforceSubscriptionAccess);
 
 const lineSchema = z.object({
   itemId: z.string(),
@@ -214,6 +216,7 @@ router.post(
   "/",
   requireAuth,
   requireRoles("ADMIN", "MANAGER", "CASHIER"),
+  checkPlanLimit("invoices"),
   validateBody(createInvoiceSchema),
   async (req, res) => {
     const body = req.body as z.infer<typeof createInvoiceSchema>;

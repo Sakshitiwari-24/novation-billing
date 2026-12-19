@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth, requireRoles } from "../middleware/auth";
+import { enforceSubscriptionAccess } from "../middleware/subscription";
 import { validateBody } from "../middleware/validate";
 import { logAudit } from "../lib/audit";
 import { nextDocumentNumber } from "../lib/numbering";
@@ -9,6 +10,7 @@ import { round2 } from "../lib/gst";
 import { withRetry } from "../lib/retry";
 
 const router = Router();
+router.use(requireAuth, enforceSubscriptionAccess);
 
 // Payments list
 router.get("/payments", requireAuth, async (req, res) => {

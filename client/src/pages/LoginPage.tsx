@@ -38,16 +38,22 @@ export function LoginPage() {
   const [newPassword, setNewPassword] = useState("");
   const [resetMsg, setResetMsg] = useState("");
   const [resetError, setResetError] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [needs2FA, setNeeds2FA] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      await login(email, password);
+      await login(email, password, needs2FA ? totpCode : undefined);
       navigate("/");
     } catch (err: any) {
-      setError(err.message || "Login failed");
+      const msg = err.message || "Login failed";
+      if (msg.toLowerCase().includes("2fa") || msg.toLowerCase().includes("authenticator")) {
+        setNeeds2FA(true);
+      }
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -181,6 +187,23 @@ export function LoginPage() {
                 />
               </div>
             </div>
+
+            {needs2FA && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-indigo-700">
+                  Super Admin 2FA Authenticator Code
+                </label>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="Enter 6-digit TOTP code"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  required
+                />
+              </div>
+            )}
 
             <div className="flex justify-end">
               <button

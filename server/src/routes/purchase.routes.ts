@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth, requireRoles } from "../middleware/auth";
+import { enforceSubscriptionAccess, requirePlanFeature } from "../middleware/subscription";
 import { validateBody } from "../middleware/validate";
 import { logAudit } from "../lib/audit";
 import { nextDocumentNumber } from "../lib/numbering";
@@ -17,6 +18,7 @@ const ocrLimiter = createRateLimiter({
 });
 
 const router = Router();
+router.use(requireAuth, enforceSubscriptionAccess);
 
 const purchaseItemSchema = z.object({
   itemId: z.string(),
@@ -408,6 +410,7 @@ router.post(
   ocrLimiter,
   requireAuth,
   requireRoles("ADMIN", "MANAGER", "INVENTORY_MANAGER"),
+  requirePlanFeature("ocrImport"),
   validateBody(ocrExtractSchema),
   async (req, res) => {
     const orgId = req.user!.organizationId;
